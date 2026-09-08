@@ -3,6 +3,7 @@ import { onDocumentCreated } from "firebase-functions/v2/firestore";
 import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
 import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
+import { debeOmitirConfirmacionEmail } from "../domain/registroIdentidad";
 
 export const onInscripcionCreada = onDocumentCreated(
   "tours/{tourId}/inscripciones/{inscripcionId}",
@@ -39,6 +40,15 @@ export const onInscripcionCreada = onDocumentCreated(
       "";
     const montoTotal =
       typeof data.montoTotal === "number" ? data.montoTotal : Number(data.montoTotal ?? 0);
+    const correo = typeof data.vagoEmail === "string" ? data.vagoEmail.trim() : "";
+    const aviso = debeOmitirConfirmacionEmail(correo, montoTotal);
+    if (aviso.omitir) {
+      logger.info("onInscripcionCreada sin email, se omite el envío", {
+        tourId: event.params.tourId,
+        inscripcionId: event.params.inscripcionId,
+      });
+      return;
+    }
     const plantillas = await getPlantillasEmailConfig();
     const htmlParts = [
       `<p>Hola ${data.vagoNombre}, tu inscripción está registrada para <strong>${tour.nombre}</strong>.</p>`,
@@ -46,7 +56,9 @@ export const onInscripcionCreada = onDocumentCreated(
       `<p><strong>Punto de encuentro:</strong> ${tour.puntoEncuentro ?? "Por confirmar"}</p>`,
       `<p><strong>Guía:</strong> ${guiaNombre}</p>`,
       queLlevar ? `<p><strong>Qué llevar:</strong> ${queLlevar}</p>` : "",
-      `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`,
+      aviso.incluirMonto
+        ? `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`
+        : `<p>El monto se confirmará con administración.</p>`,
       `<p><strong>Instrucciones de pago:</strong> coordina el pago pendiente con administración; indica tu nombre y el tour en la transferencia.</p>`,
       plantillas.confirmacionCuerpoHtml ?? "",
     ].filter(Boolean);
@@ -56,7 +68,7 @@ export const onInscripcionCreada = onDocumentCreated(
       .join("\n\n");
 
     await sendEmail({
-      to: data.vagoEmail,
+      to: correo,
       subject: `Confirmación de inscripción - ${tour.nombre}`,
       htmlBody: htmlParts.join(""),
       calendar: {
@@ -70,7 +82,7 @@ export const onInscripcionCreada = onDocumentCreated(
     await adminDb.collection("notificaciones").add({
       tourId: event.params.tourId,
       tipo: "confirmacion",
-      destinatarios: [data.vagoEmail],
+      destinatarios: [correo],
       estado: "enviada",
       enviadaEn: new Date(),
     });

@@ -29,6 +29,7 @@ import type { Transporte } from "@/types/transporte.types";
 import { TourListPanel } from "./components/TourListPanel";
 import { TourOperacionesPanel } from "./components/TourOperacionesPanel";
 import { InscribirVagoModal, type InscripcionPanelSubmitPayload } from "./components/InscribirVagoModal";
+import { LinkRegistroPanel } from "./components/LinkRegistroPanel";
 import { VagosInscritosPanel } from "./components/VagosInscritosPanel";
 import { HistorialPagosPanel } from "./components/HistorialPagosPanel";
 import {
@@ -601,11 +602,14 @@ export function ToursPage() {
           </div>
 
           {!isAdmin ? null : (
-            <div className="flex justify-start">
-              <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
-                Inscribir Vago
-              </Button>
-            </div>
+            <>
+              <div className="flex flex-wrap justify-start gap-3">
+                <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
+                  Inscribir Vago
+                </Button>
+              </div>
+              <LinkRegistroPanel tourId={selectedTourId} isAdmin={isAdmin} />
+            </>
           )}
 
           {/* Vagos Inscritos (Listado y acciones masivas) */}

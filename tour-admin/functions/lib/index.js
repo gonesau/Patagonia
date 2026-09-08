@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.restoreBackup = exports.getBackupStatus = exports.listBackups = exports.createBackup = exports.createSystemUser = exports.enviarRecordatorioManual = exports.enviarLinkFotos = exports.crearCarpetaDrive = exports.recordatoriosscheduler = exports.onUsuarioSistemaWrite = exports.onInscripcionCreada = void 0;
+exports.completarRegistroLink = exports.resolverIdentidadRegistro = exports.consultarLinkRegistro = exports.revocarLinkRegistro = exports.listarLinksRegistro = exports.crearLinkRegistro = exports.restoreBackup = exports.getBackupStatus = exports.listBackups = exports.createBackup = exports.createSystemUser = exports.enviarRecordatorioManual = exports.enviarLinkFotos = exports.crearCarpetaDrive = exports.recordatoriosscheduler = exports.onUsuarioSistemaWrite = exports.onInscripcionCreada = void 0;
 var onInscripcionCreada_1 = require("./triggers/onInscripcionCreada");
 Object.defineProperty(exports, "onInscripcionCreada", { enumerable: true, get: function () { return onInscripcionCreada_1.onInscripcionCreada; } });
 var onUsuarioSistemaWrite_1 = require("./triggers/onUsuarioSistemaWrite");
@@ -23,4 +23,11 @@ var getBackupStatus_1 = require("./http/getBackupStatus");
 Object.defineProperty(exports, "getBackupStatus", { enumerable: true, get: function () { return getBackupStatus_1.getBackupStatus; } });
 var restoreBackup_1 = require("./http/restoreBackup");
 Object.defineProperty(exports, "restoreBackup", { enumerable: true, get: function () { return restoreBackup_1.restoreBackup; } });
+var registroLinkCallables_1 = require("./http/registroLinkCallables");
+Object.defineProperty(exports, "crearLinkRegistro", { enumerable: true, get: function () { return registroLinkCallables_1.crearLinkRegistroCallable; } });
+Object.defineProperty(exports, "listarLinksRegistro", { enumerable: true, get: function () { return registroLinkCallables_1.listarLinksRegistro; } });
+Object.defineProperty(exports, "revocarLinkRegistro", { enumerable: true, get: function () { return registroLinkCallables_1.revocarLinkRegistro; } });
+Object.defineProperty(exports, "consultarLinkRegistro", { enumerable: true, get: function () { return registroLinkCallables_1.consultarLinkRegistroCallable; } });
+Object.defineProperty(exports, "resolverIdentidadRegistro", { enumerable: true, get: function () { return registroLinkCallables_1.resolverIdentidadRegistroCallable; } });
+Object.defineProperty(exports, "completarRegistroLink", { enumerable: true, get: function () { return registroLinkCallables_1.completarRegistroLinkCallable; } });
 //# sourceMappingURL=index.js.map

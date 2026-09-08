@@ -396,22 +396,30 @@ export function VagosPage() {
           {errorMessage && isFormModalOpen ? (
             <AlertMessage type="error" message={errorMessage} />
           ) : null}
+          {form.formState.errors.root?.message ? (
+            <AlertMessage type="error" message={form.formState.errors.root.message} />
+          ) : null}
           <div className="grid gap-3 md:grid-cols-2">
             <Input label="Nombre" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
             <Input label="Apellido" {...form.register("apellido")} error={form.formState.errors.apellido?.message} />
             <Input
-              label="Email (teléfono o email requerido)"
+              label="Email"
+              type="email"
               {...form.register("email")}
               error={form.formState.errors.email?.message}
             />
             <Input
-              label="Teléfono (teléfono o email requerido)"
+              label="Teléfono"
+              type="tel"
+              inputMode="tel"
               mask={formatPhone}
               {...form.register("telefono")}
               error={form.formState.errors.telefono?.message}
             />
             <Input
               label="WhatsApp (opcional)"
+              type="tel"
+              inputMode="tel"
               mask={formatPhone}
               {...form.register("telefonoWhatsapp")}
               error={form.formState.errors.telefonoWhatsapp?.message}

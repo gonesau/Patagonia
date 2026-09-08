@@ -24,7 +24,8 @@ export function toServiceErrorMessage(error: unknown): string {
     if (
       error.code === "functions/failed-precondition" ||
       error.code === "functions/not-found" ||
-      error.code === "functions/invalid-argument"
+      error.code === "functions/invalid-argument" ||
+      error.code === "functions/resource-exhausted"
     ) {
       return error.message;
     }

@@ -6,6 +6,7 @@ const firestore_1 = require("firebase-functions/v2/firestore");
 const firebaseAdmin_1 = require("../shared/firebaseAdmin");
 const emailService_1 = require("../shared/emailService");
 const configEmailTemplates_1 = require("../shared/configEmailTemplates");
+const registroIdentidad_1 = require("../domain/registroIdentidad");
 exports.onInscripcionCreada = (0, firestore_1.onDocumentCreated)("tours/{tourId}/inscripciones/{inscripcionId}", async (event) => {
     const data = event.data?.data();
     if (!data) {
@@ -32,6 +33,15 @@ exports.onInscripcionCreada = (0, firestore_1.onDocumentCreated)("tours/{tourId}
         (plantilla && typeof plantilla.descripcion === "string" && plantilla.descripcion) ||
         "";
     const montoTotal = typeof data.montoTotal === "number" ? data.montoTotal : Number(data.montoTotal ?? 0);
+    const correo = typeof data.vagoEmail === "string" ? data.vagoEmail.trim() : "";
+    const aviso = (0, registroIdentidad_1.debeOmitirConfirmacionEmail)(correo, montoTotal);
+    if (aviso.omitir) {
+        firebase_functions_1.logger.info("onInscripcionCreada sin email, se omite el envío", {
+            tourId: event.params.tourId,
+            inscripcionId: event.params.inscripcionId,
+        });
+        return;
+    }
     const plantillas = await (0, configEmailTemplates_1.getPlantillasEmailConfig)();
     const htmlParts = [
         `<p>Hola ${data.vagoNombre}, tu inscripción está registrada para <strong>${tour.nombre}</strong>.</p>`,
@@ -39,7 +49,9 @@ exports.onInscripcionCreada = (0, firestore_1.onDocumentCreated)("tours/{tourId}
         `<p><strong>Punto de encuentro:</strong> ${tour.puntoEncuentro ?? "Por confirmar"}</p>`,
         `<p><strong>Guía:</strong> ${guiaNombre}</p>`,
         queLlevar ? `<p><strong>Qué llevar:</strong> ${queLlevar}</p>` : "",
-        `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`,
+        aviso.incluirMonto
+            ? `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`
+            : `<p>El monto se confirmará con administración.</p>`,
         `<p><strong>Instrucciones de pago:</strong> coordina el pago pendiente con administración; indica tu nombre y el tour en la transferencia.</p>`,
         plantillas.confirmacionCuerpoHtml ?? "",
     ].filter(Boolean);
@@ -47,7 +59,7 @@ exports.onInscripcionCreada = (0, firestore_1.onDocumentCreated)("tours/{tourId}
         .filter(Boolean)
         .join("\n\n");
     await (0, emailService_1.sendEmail)({
-        to: data.vagoEmail,
+        to: correo,
         subject: `Confirmación de inscripción - ${tour.nombre}`,
         htmlBody: htmlParts.join(""),
         calendar: {
@@ -61,7 +73,7 @@ exports.onInscripcionCreada = (0, firestore_1.onDocumentCreated)("tours/{tourId}
     await firebaseAdmin_1.adminDb.collection("notificaciones").add({
         tourId: event.params.tourId,
         tipo: "confirmacion",
-        destinatarios: [data.vagoEmail],
+        destinatarios: [correo],
         estado: "enviada",
         enviadaEn: new Date(),
     });

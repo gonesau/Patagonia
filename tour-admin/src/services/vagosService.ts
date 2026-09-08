@@ -49,6 +49,28 @@ function buildSearchPrefixes(
   return Array.from(prefixes);
 }
 
+async function ensureUniqueDui(dui: string, excludeId?: string): Promise<void> {
+  const normalizedDui = dui.trim();
+  if (!normalizedDui) {
+    return;
+  }
+  const duiQuery = query(vagosCollection, where("duiNormalizado", "==", normalizedDui), limit(1));
+  const snapshot = await getDocs(duiQuery);
+  const first = snapshot.docs[0];
+  if (first && first.id !== excludeId) {
+    throw new ServiceError("Ya existe un vago registrado con ese DUI.");
+  }
+}
+
+function camposNormalizados(data: { email?: string; telefono?: string; telefonoWhatsapp?: string; dui?: string }) {
+  return {
+    ...(data.email ? { emailNormalizado: data.email.trim().toLowerCase() } : {}),
+    ...(data.telefono ? { telefonoNormalizado: data.telefono } : {}),
+    ...(data.telefonoWhatsapp ? { telefonoWhatsappNormalizado: data.telefonoWhatsapp } : {}),
+    ...(data.dui ? { duiNormalizado: data.dui } : {}),
+  };
+}
+
 async function ensureUniqueEmail(email: string, excludeId?: string): Promise<void> {
   const normalizedEmail = email.trim();
   if (!normalizedEmail) {
@@ -81,8 +103,12 @@ export const vagosService = {
     if (data.email) {
       await ensureUniqueEmail(data.email);
     }
+    if (data.dui) {
+      await ensureUniqueDui(data.dui);
+    }
     await addDoc(vagosCollection, {
       ...data,
+      ...camposNormalizados(data),
       searchPrefixes: buildSearchPrefixes(data),
       creadoEn: serverTimestamp(),
     });
@@ -92,8 +118,14 @@ export const vagosService = {
     if (data.email) {
       await ensureUniqueEmail(data.email, vagoId);
     }
+    if (data.dui) {
+      await ensureUniqueDui(data.dui, vagoId);
+    }
     const vagoRef = doc(db, "vagos", vagoId);
-    const patchData: Partial<Vago> & { searchPrefixes?: string[] } = { ...data };
+    const patchData: Partial<Vago> & { searchPrefixes?: string[] } = {
+      ...data,
+      ...camposNormalizados(data),
+    };
     if (data.nombre || data.apellido || data.email || data.telefono) {
       const snapshot = await getDoc(vagoRef);
       const currentData = snapshot.exists() ? (snapshot.data() as Vago) : undefined;

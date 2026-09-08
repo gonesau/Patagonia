@@ -4,6 +4,7 @@ import { Layout } from "@/components/layout/Layout";
 import { useAuth } from "@/hooks/useAuth";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { AccessDeniedPage } from "@/pages/auth/AccessDeniedPage";
+import { RegistroPublicoPage } from "@/pages/registro/RegistroPublicoPage";
 import type { UserRole } from "@/types/usuario.types";
 import { getDefaultRoute } from "@/auth/permissions";
 import { RouteErrorFallback } from "@/components/errors/RouteErrorFallback";
@@ -71,6 +72,7 @@ function HomeRedirect() {
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage />, errorElement: <RouteErrorFallback /> },
   { path: "/acceso-denegado", element: <AccessDeniedPage />, errorElement: <RouteErrorFallback /> },
+  { path: "/registro/:token", element: <RegistroPublicoPage />, errorElement: <RouteErrorFallback /> },
   {
     element: <ProtectedRoute />,
     errorElement: <RouteErrorFallback />,

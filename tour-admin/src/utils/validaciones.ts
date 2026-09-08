@@ -13,10 +13,22 @@ const duiSchema = z
   .string()
   .refine((value) => normalizeDui(value).length === 9, "DUI inválido");
 
+export const CONTACTO_MINIMO_MESSAGE = "Indicá al menos un email o un teléfono.";
+
+function isPhoneValue(value: string | undefined): boolean {
+  if (!value || value.trim().length === 0) {
+    return true;
+  }
+  if (/[a-zA-Z@]/.test(value)) {
+    return false;
+  }
+  return normalizePhone(value).length === 8;
+}
+
 const optionalPhoneSchema = z
   .string()
   .optional()
-  .refine((value) => !value || value.trim().length === 0 || normalizePhone(value).length === 8, "Teléfono inválido");
+  .refine((value) => isPhoneValue(value), "Teléfono inválido");
 
 const optionalDuiSchema = z
   .string()
@@ -53,13 +65,8 @@ export const vagoFormSchema = z
     if (!hasEmail && !hasTelefono) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["email"],
-        message: "Indicá teléfono o email.",
-      });
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["telefono"],
-        message: "Indicá teléfono o email.",
+        path: ["root"],
+        message: CONTACTO_MINIMO_MESSAGE,
       });
     }
   });

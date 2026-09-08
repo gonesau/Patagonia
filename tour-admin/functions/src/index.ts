@@ -9,3 +9,11 @@ export { createBackup } from "./http/createBackup";
 export { listBackups } from "./http/listBackups";
 export { getBackupStatus } from "./http/getBackupStatus";
 export { restoreBackup } from "./http/restoreBackup";
+export {
+  crearLinkRegistroCallable as crearLinkRegistro,
+  listarLinksRegistro,
+  revocarLinkRegistro,
+  consultarLinkRegistroCallable as consultarLinkRegistro,
+  resolverIdentidadRegistroCallable as resolverIdentidadRegistro,
+  completarRegistroLinkCallable as completarRegistroLink,
+} from "./http/registroLinkCallables";

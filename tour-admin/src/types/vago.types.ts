@@ -22,4 +22,8 @@ export interface Vago extends SoftDeleteFields {
   creadoEn: Date;
   creadoPor: string;
   searchPrefixes?: string[];
+  duiNormalizado?: string;
+  emailNormalizado?: string;
+  telefonoNormalizado?: string;
+  telefonoWhatsappNormalizado?: string;
 }
