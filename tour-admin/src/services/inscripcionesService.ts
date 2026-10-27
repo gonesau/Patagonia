@@ -7,6 +7,7 @@ import {
   limit as queryLimit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   startAfter,
   updateDoc,
@@ -14,12 +15,15 @@ import {
   limit,
   type QueryConstraint,
 } from "firebase/firestore";
+import { LedgerError, validarCambioMontoAcordado } from "@/domain/ledgerInscripcion";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { Vago } from "@/types/vago.types";
 import type { UserRole } from "@/types/usuario.types";
 import { stripInscripcionFinancials } from "@/auth/financialPrivacy";
+import { registerAuditLog } from "./auditoriaService";
 import { db } from "./firebase";
 import { ServiceError } from "./serviceErrors";
+import type { AuditContext } from "./softDeleteService";
 import { DEFAULT_PAGE_SIZE, type PaginatedResult, type PaginationParams } from "./pagination";
 
 function applyViewerPrivacy(inscripciones: Inscripcion[], viewerRole?: UserRole): Inscripcion[] {
@@ -27,6 +31,26 @@ function applyViewerPrivacy(inscripciones: Inscripcion[], viewerRole?: UserRole)
     return inscripciones;
   }
   return inscripciones.map((item) => stripInscripcionFinancials(item, viewerRole));
+}
+
+async function registerMontoAcordadoAudit(
+  inscripcionId: string,
+  montoAnterior: number,
+  montoNuevo: number,
+  context: AuditContext,
+): Promise<void> {
+  try {
+    await registerAuditLog({
+      usuarioId: context.usuarioId,
+      usuarioEmail: context.usuarioEmail,
+      accion: "update",
+      entidad: "inscripciones",
+      entidadId: inscripcionId,
+      detalle: `Monto acordado: $${montoAnterior.toFixed(2)} -> $${montoNuevo.toFixed(2)}`,
+    });
+  } catch (error) {
+    console.error("[inscripcionesService.updateMontoAcordado] No se pudo registrar la auditoría", error);
+  }
 }
 
 export const inscripcionesService = {
@@ -79,6 +103,34 @@ export const inscripcionesService = {
     estadoPago: Inscripcion["estadoPago"],
   ): Promise<void> {
     await updateDoc(doc(db, "tours", tourId, "inscripciones", inscripcionId), { montoPagado, estadoPago });
+  },
+  async updateMontoAcordado(tourId: string, inscripcionId: string, nuevoMonto: number, context: AuditContext): Promise<void> {
+    const inscripcionRef = doc(db, "tours", tourId, "inscripciones", inscripcionId);
+    let montoAnterior = 0;
+    try {
+      await runTransaction(db, async (transaction) => {
+        const snapshot = await transaction.get(inscripcionRef);
+        if (!snapshot.exists()) {
+          throw new ServiceError("No se encontró la inscripción.");
+        }
+        const inscripcion = snapshot.data() as Inscripcion;
+        montoAnterior = inscripcion.montoTotal ?? 0;
+        const cambio = validarCambioMontoAcordado(inscripcion, nuevoMonto);
+        transaction.update(inscripcionRef, {
+          montoTotal: cambio.montoTotal,
+          montoCobrado: cambio.montoCobrado,
+          montoDevuelto: cambio.montoDevuelto,
+          montoPagado: cambio.montoPagado,
+          estadoPago: cambio.estadoPago,
+        });
+      });
+    } catch (error) {
+      if (error instanceof LedgerError) {
+        throw new ServiceError(error.message);
+      }
+      throw error;
+    }
+    await registerMontoAcordadoAudit(inscripcionId, montoAnterior, nuevoMonto, context);
   },
   async cancelInscripcion(tourId: string, inscripcionId: string): Promise<void> {
     await updateDoc(doc(db, "tours", tourId, "inscripciones", inscripcionId), { estado: "cancelado" });

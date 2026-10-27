@@ -132,7 +132,7 @@ export function Table({
               renderMobileCard ? renderMobileCard(row) : buildAutoMobileCard(row, headers, hiddenIndexes),
             )
           ) : (
-            <p className="rounded-lg border border-border bg-white px-3 py-6 text-center text-sm text-neutral">
+            <p className="rounded-lg border border-separator bg-card px-3 py-6 text-center text-sm text-content-secondary">
               {emptyMessage}
             </p>
           )}
@@ -151,8 +151,8 @@ export function Table({
       </div>
 
       <div className="hidden max-w-full overflow-x-auto rounded-lg border border-border md:block">
-        <table className="min-w-full table-striped bg-white text-left text-sm md:table-fixed">
-          <thead className="border-b border-border bg-[#f8f9fa]">
+        <table className="min-w-full table-striped bg-card text-left text-sm md:table-fixed">
+          <thead className="border-b border-separator bg-card-muted">
             <tr>
               {headers.map((header, index) => (
                 <th
@@ -167,7 +167,7 @@ export function Table({
           <tbody>
             {normalizedRows.length > 0 ? (
               normalizedRows.map((row) => (
-                <tr key={row.key} className="border-t border-border odd:bg-white even:bg-[#f8f9fa] hover:bg-primary/10">
+                <tr key={row.key} className="border-t border-border odd:bg-card even:bg-card-muted hover:bg-accent/10">
                   {row.cells.map((cell, cellIndex) => (
                     <td key={`${row.key}-cell-${cellIndex}`} className="break-words px-3 py-2 align-middle text-textDark">
                       {cell}
@@ -177,7 +177,7 @@ export function Table({
               ))
             ) : (
               <tr>
-                <td className="px-3 py-6 text-center text-sm text-neutral" colSpan={headers.length}>
+                <td className="px-3 py-6 text-center text-sm text-content-secondary" colSpan={headers.length}>
                   {emptyMessage}
                 </td>
               </tr>

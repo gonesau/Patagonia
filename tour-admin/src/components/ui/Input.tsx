@@ -1,8 +1,12 @@
 import { forwardRef, useId, type ChangeEvent, type InputHTMLAttributes } from "react";
+import { FormField } from "./FormField";
+import { FIELD_CONTROL_CLASSES, buildFieldA11yIds, fieldBorderClass } from "./formFieldStyles";
 
 interface InputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
   error?: string;
+  hint?: string;
+  isRequired?: boolean;
   mask?: (value: string) => string;
 }
 
@@ -17,11 +21,12 @@ function normalizeErrorMessage(error?: string): string | undefined {
 }
 
 export const Input = forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, className = "", id, mask, onChange, ...props }, ref) => {
+  ({ label, error, hint, isRequired = false, className = "", id, mask, onChange, ...props }, ref) => {
     const generatedId = useId();
     const inputId = id ?? generatedId;
     const normalizedError = normalizeErrorMessage(error);
-    const errorId = normalizedError ? `${inputId}-error` : undefined;
+    const { describedBy } = buildFieldA11yIds(inputId, hint, normalizedError);
+
     const handleChange = (event: ChangeEvent<HTMLInputElement>) => {
       if (mask) {
         event.target.value = mask(event.target.value);
@@ -30,23 +35,18 @@ export const Input = forwardRef<HTMLInputElement, InputProps>(
     };
 
     return (
-      <label className="flex w-full flex-col gap-1 text-sm text-textDark" htmlFor={inputId}>
-        <span className="font-medium">{label}</span>
+      <FormField error={normalizedError} fieldId={inputId} hint={hint} isRequired={isRequired} label={label}>
         <input
-          aria-describedby={errorId}
+          aria-describedby={describedBy}
           aria-invalid={Boolean(normalizedError)}
-          className={`rounded-md border border-border bg-white px-3 py-2 outline-none ring-primary focus:ring-2 ${className}`}
+          aria-required={isRequired || undefined}
+          className={`${FIELD_CONTROL_CLASSES} ${fieldBorderClass(Boolean(normalizedError))} ${className}`}
           id={inputId}
           onChange={handleChange}
           ref={ref}
           {...props}
         />
-        {normalizedError ? (
-          <span className="text-danger" id={errorId}>
-            {normalizedError}
-          </span>
-        ) : null}
-      </label>
+      </FormField>
     );
   },
 );

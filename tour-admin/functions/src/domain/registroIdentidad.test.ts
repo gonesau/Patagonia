@@ -12,8 +12,23 @@ import {
   planificarCompletarRegistro,
   puedeCompletarPorCupo,
   resolverIdentidad,
+  validarAltaPublica,
   type CandidatoIdentidad,
 } from "./registroIdentidad.js";
+
+describe("validarAltaPublica", () => {
+  it("acepta un alta sin email cuando hay teléfono válido", () => {
+    expect(validarAltaPublica({ nombre: "Ana", apellido: "Lopez", telefono: "7012-3456" })).toBeNull();
+  });
+
+  it("exige teléfono aunque haya email", () => {
+    expect(validarAltaPublica({ nombre: "Ana", apellido: "Lopez", email: "ana@mail.com" })).toMatch(/teléfono es obligatorio/);
+  });
+
+  it("valida el formato del email solo cuando se indica", () => {
+    expect(validarAltaPublica({ nombre: "Ana", apellido: "Lopez", telefono: "70123456", email: "ana@" })).toMatch(/correo/);
+  });
+});
 
 function candidato(partial: Partial<CandidatoIdentidad> & Pick<CandidatoIdentidad, "id">): CandidatoIdentidad {
   return {

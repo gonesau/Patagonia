@@ -14,11 +14,19 @@ import {
   type QueryConstraint,
 } from "firebase/firestore";
 import type { Compra } from "@/types/compra.types";
+import { registerAuditLog } from "./auditoriaService";
 import { db } from "./firebase";
+import type { AuditContext } from "./softDeleteService";
 import { timestampToDate } from "./firestoreMappers";
 import { DEFAULT_PAGE_SIZE, type PaginatedResult, type PaginationParams } from "./pagination";
 
 const comprasCollection = collection(db, "compras");
+
+function compraDocRef(compra: Pick<Compra, "id" | "legacyTourId">) {
+  return compra.legacyTourId
+    ? doc(db, "tours", compra.legacyTourId, "compras", compra.id)
+    : doc(db, "compras", compra.id);
+}
 
 function mapCompra(snapshotData: Record<string, unknown>, id: string): Compra {
   const normalizedData = timestampToDate(snapshotData);
@@ -43,9 +51,10 @@ export const comprasService = {
       getDocs(query(collection(db, "tours", tourId, "compras"), orderBy("fecha", "desc"))),
     ]);
     const rootItems = rootSnapshot.docs.map((item) => mapCompra(item.data(), item.id));
-    const legacyItems = legacySnapshot.docs.map((item) =>
-      mapCompra({ ...item.data(), tourId, nombre: item.data().nombre ?? "Compra sin nombre" }, item.id),
-    );
+    const legacyItems = legacySnapshot.docs.map((item) => ({
+      ...mapCompra({ ...item.data(), tourId, nombre: item.data().nombre ?? "Compra sin nombre" }, item.id),
+      legacyTourId: tourId,
+    }));
     const purchasesById = new Map<string, Compra>();
     [...rootItems, ...legacyItems].forEach((item) => purchasesById.set(item.id, item));
     return [...purchasesById.values()].sort((left, right) => right.fecha.getTime() - left.fecha.getTime());
@@ -69,8 +78,20 @@ export const comprasService = {
   async update(compraId: string, data: Partial<Omit<Compra, "id" | "creadoEn" | "actualizadoEn">>): Promise<void> {
     await updateDoc(doc(db, "compras", compraId), { ...data, actualizadoEn: serverTimestamp() });
   },
-  async remove(compraId: string): Promise<void> {
-    await deleteDoc(doc(db, "compras", compraId));
+  async remove(compra: Pick<Compra, "id" | "nombre" | "legacyTourId">, context: AuditContext): Promise<void> {
+    await deleteDoc(compraDocRef(compra));
+    try {
+      await registerAuditLog({
+        usuarioId: context.usuarioId,
+        usuarioEmail: context.usuarioEmail,
+        accion: "delete",
+        entidad: "compras",
+        entidadId: compra.id,
+        detalle: compra.nombre,
+      });
+    } catch (error) {
+      console.error("[comprasService.remove] No se pudo registrar la auditoría", error);
+    }
   },
   async listPageByTour(tourId: string, options: PaginationParams = {}): Promise<PaginatedResult<Compra>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;

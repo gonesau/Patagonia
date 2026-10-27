@@ -13,50 +13,54 @@ export function TableActions({ onEdit, onDelete, onDuplicate, onView }: TableAct
     <div className="flex flex-wrap items-center gap-1">
       {onView ? (
         <Button
-          variant="ghost"
-          size="icon"
+          aria-label="Ver detalles"
+          className="text-signal-info hover:bg-signal-info/10"
           onClick={onView}
-          type="button"
+          size="icon"
           title="Ver detalles"
-          className="text-[#0dcaf0] hover:bg-[#0dcaf0]/10"
+          type="button"
+          variant="ghost"
         >
-          <Eye className="h-4 w-4" />
+          <Eye aria-hidden="true" className="h-4 w-4" />
         </Button>
       ) : null}
-      
+
       <Button
-        variant="ghost"
-        size="icon"
+        aria-label="Editar"
+        className="text-accent hover:bg-accent/10"
         onClick={onEdit}
-        type="button"
+        size="icon"
         title="Editar"
-        className="text-[#0d6efd] hover:bg-[#0d6efd]/10"
+        type="button"
+        variant="ghost"
       >
-        <Pencil className="h-4 w-4" />
+        <Pencil aria-hidden="true" className="h-4 w-4" />
       </Button>
 
       {onDuplicate ? (
         <Button
-          variant="ghost"
-          size="icon"
+          aria-label="Duplicar"
+          className="text-content-secondary hover:bg-content-secondary/10"
           onClick={onDuplicate}
-          type="button"
+          size="icon"
           title="Duplicar"
-          className="text-[#6c757d] hover:bg-[#6c757d]/10"
+          type="button"
+          variant="ghost"
         >
-          <Copy className="h-4 w-4" />
+          <Copy aria-hidden="true" className="h-4 w-4" />
         </Button>
       ) : null}
 
       <Button
-        variant="ghost"
-        size="icon"
+        aria-label="Eliminar"
+        className="text-signal-danger hover:bg-signal-danger/10"
         onClick={onDelete}
-        type="button"
+        size="icon"
         title="Eliminar"
-        className="text-danger hover:bg-danger/10"
+        type="button"
+        variant="ghost"
       >
-        <Trash2 className="h-4 w-4" />
+        <Trash2 aria-hidden="true" className="h-4 w-4" />
       </Button>
     </div>
   );

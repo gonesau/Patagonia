@@ -5,6 +5,7 @@ const firebase_functions_1 = require("firebase-functions");
 const https_1 = require("firebase-functions/v2/https");
 const firebaseAdmin_1 = require("../shared/firebaseAdmin");
 const emailService_1 = require("../shared/emailService");
+const emailRecipients_1 = require("../shared/emailRecipients");
 const configEmailTemplates_1 = require("../shared/configEmailTemplates");
 exports.enviarLinkFotos = (0, https_1.onCall)(async (request) => {
     if (!request.auth) {
@@ -30,17 +31,17 @@ exports.enviarLinkFotos = (0, https_1.onCall)(async (request) => {
     const inscripciones = await query.get();
     const plantillas = await (0, configEmailTemplates_1.getPlantillasEmailConfig)();
     const htmlExtra = plantillas.linkFotosCuerpoHtml ?? "";
-    for (const doc of inscripciones.docs) {
-        const data = doc.data();
-        const htmlBody = [
-            `<p>${mensajePersonalizado ?? "Gracias por participar."}</p>`,
-            htmlExtra,
-            `<p>Fotos: ${tour.driveFolderUrl}</p>`,
-        ]
-            .filter(Boolean)
-            .join("");
+    const destinatarios = (0, emailRecipients_1.emailsDeInscripciones)(inscripciones.docs.map((item) => item.data()));
+    const htmlBody = [
+        `<p>${mensajePersonalizado ?? "Gracias por participar."}</p>`,
+        htmlExtra,
+        `<p>Fotos: ${tour.driveFolderUrl}</p>`,
+    ]
+        .filter(Boolean)
+        .join("");
+    for (const email of destinatarios) {
         await (0, emailService_1.sendEmail)({
-            to: data.vagoEmail,
+            to: email,
             subject: `Fotos del tour ${tour.nombre}`,
             htmlBody,
         });
@@ -48,7 +49,8 @@ exports.enviarLinkFotos = (0, https_1.onCall)(async (request) => {
     await firebaseAdmin_1.adminDb.collection("notificaciones").add({
         tourId,
         tipo: "link_fotos",
-        destinatarios: inscripciones.docs.map((item) => item.data().vagoEmail),
+        destinatarios,
+        omitidosSinEmail: inscripciones.size - destinatarios.length,
         estado: "enviada",
         enviadaEn: new Date(),
     });

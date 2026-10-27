@@ -2,6 +2,7 @@ import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
+import { emailsDeInscripciones } from "../shared/emailRecipients";
 import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
 
 export const enviarLinkFotos = onCall(async (request) => {
@@ -36,17 +37,17 @@ export const enviarLinkFotos = onCall(async (request) => {
   const plantillas = await getPlantillasEmailConfig();
   const htmlExtra = plantillas.linkFotosCuerpoHtml ?? "";
 
-  for (const doc of inscripciones.docs) {
-    const data = doc.data();
-    const htmlBody = [
-      `<p>${mensajePersonalizado ?? "Gracias por participar."}</p>`,
-      htmlExtra,
-      `<p>Fotos: ${tour.driveFolderUrl}</p>`,
-    ]
-      .filter(Boolean)
-      .join("");
+  const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
+  const htmlBody = [
+    `<p>${mensajePersonalizado ?? "Gracias por participar."}</p>`,
+    htmlExtra,
+    `<p>Fotos: ${tour.driveFolderUrl}</p>`,
+  ]
+    .filter(Boolean)
+    .join("");
+  for (const email of destinatarios) {
     await sendEmail({
-      to: data.vagoEmail,
+      to: email,
       subject: `Fotos del tour ${tour.nombre}`,
       htmlBody,
     });
@@ -54,7 +55,8 @@ export const enviarLinkFotos = onCall(async (request) => {
   await adminDb.collection("notificaciones").add({
     tourId,
     tipo: "link_fotos",
-    destinatarios: inscripciones.docs.map((item) => item.data().vagoEmail),
+    destinatarios,
+    omitidosSinEmail: inscripciones.size - destinatarios.length,
     estado: "enviada",
     enviadaEn: new Date(),
   });

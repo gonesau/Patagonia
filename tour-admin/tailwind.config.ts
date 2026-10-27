@@ -1,5 +1,9 @@
 import type { Config } from "tailwindcss";
 
+function token(name: string): string {
+  return `rgb(var(--color-${name}) / <alpha-value>)`;
+}
+
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
@@ -9,17 +13,30 @@ export default {
           900: "#0e3832",
           800: "#103f39",
         },
-        primary: "#5ea59b",
-        secondary: "#92c7c7",
-        success: "#5ea59b",
-        warning: "#c8a84b",
-        danger: "#c0544a",
-        neutral: "#6b7b7a",
-        surface: "#f5fafa",
-        card: "#ffffff",
-        border: "#d0e8e5",
+        surface: token("surface"),
+        card: token("card"),
+        "card-muted": token("card-muted"),
+        content: token("content"),
+        "content-secondary": token("content-secondary"),
+        accent: token("accent"),
+        "accent-hover": token("accent-hover"),
+        "on-accent": token("on-accent"),
+        brand: token("brand"),
+        separator: token("separator"),
+        "signal-success": token("signal-success"),
+        "signal-warning": token("signal-warning"),
+        "signal-warning-fill": token("signal-warning-fill"),
+        "signal-danger": token("signal-danger"),
+        "signal-info": token("signal-info"),
+        primary: token("accent"),
+        secondary: token("secondary"),
+        success: token("signal-success"),
+        warning: token("signal-warning"),
+        danger: token("signal-danger"),
+        neutral: token("content-secondary"),
+        border: token("separator"),
         textLight: "#f0fafa",
-        textDark: "#1a2e2c",
+        textDark: token("content"),
       },
       fontFamily: {
         heading: ["Sora", "Inter", "sans-serif"],

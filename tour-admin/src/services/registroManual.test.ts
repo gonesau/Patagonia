@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { CONTACTO_MINIMO_MESSAGE, vagoFormSchema } from "@/utils/validaciones";
+import { TELEFONO_REQUERIDO_MESSAGE, vagoFormSchema } from "@/utils/validaciones";
 
 describe("vagoFormSchema", () => {
   it("acepta alta manual sin email si hay teléfono", () => {
@@ -12,19 +12,25 @@ describe("vagoFormSchema", () => {
     expect(parsed.success).toBe(true);
   });
 
-  it("rechaza alta manual sin teléfono ni email con un aviso de formulario", () => {
+  it("exige el teléfono aunque se indique email", () => {
     const parsed = vagoFormSchema.safeParse({
       nombre: "Ana",
       apellido: "Lopez",
-      email: "",
+      email: "ana@mail.com",
       telefono: "",
     });
     expect(parsed.success).toBe(false);
     if (parsed.success) {
       return;
     }
-    expect(parsed.error.issues.some((issue) => issue.message === CONTACTO_MINIMO_MESSAGE)).toBe(true);
-    expect(parsed.error.issues.some((issue) => issue.path[0] === "telefono")).toBe(false);
+    expect(
+      parsed.error.issues.some((issue) => issue.path[0] === "telefono" && issue.message === TELEFONO_REQUERIDO_MESSAGE),
+    ).toBe(true);
+  });
+
+  it("no exige email", () => {
+    const parsed = vagoFormSchema.safeParse({ nombre: "Ana", apellido: "Lopez", telefono: "7000-1111" });
+    expect(parsed.success).toBe(true);
   });
 
   it("rechaza un teléfono que no es numérico", () => {

@@ -1,35 +1,34 @@
 import { useMemo, useState } from "react";
-import { Users, Mail, ImageIcon, FileDown, UserMinus } from "lucide-react";
+import { Users, Mail, ImageIcon, FileDown, UserMinus, Pencil } from "lucide-react";
 import { Card } from "@/components/ui/Card";
+import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataCard } from "@/components/ui/DataCard";
 import { Table, type TableRow } from "@/components/ui/Table";
 import { Modal } from "@/components/ui/Modal";
+import { Textarea } from "@/components/ui/Textarea";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import { notificacionesService } from "@/services/notificacionesService";
 import { vagosService } from "@/services/vagosService";
 import type { Vago } from "@/types/vago.types";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
+import { calculateAgeLabel } from "@/utils/dateValue";
 
-function calculateAge(value: any): string {
-  if (!value) return "N/A";
-  let d: Date;
-  if (typeof value.toDate === "function") {
-    d = value.toDate();
-  } else {
-    d = value instanceof Date ? value : new Date(value);
-  }
-  if (Number.isNaN(d.getTime())) return "N/A";
-  const today = new Date();
-  let age = today.getFullYear() - d.getFullYear();
-  const m = today.getMonth() - d.getMonth();
-  if (m < 0 || (m === 0 && today.getDate() < d.getDate())) {
-    age--;
-  }
-  return age.toString();
+const EMPTY_VALUE = "—";
+
+function calculateAge(value: unknown): string {
+  return calculateAgeLabel(value, EMPTY_VALUE);
 }
 
+function saldoDe(item: Inscripcion): number {
+  return Math.max(0, item.montoTotal - item.montoPagado);
+}
+
+function isMontoPorDefinir(item: Inscripcion): boolean {
+  return item.montoTotal <= 0.01;
+}
 
 interface VagosInscritosPanelProps {
   tourId: string;
@@ -38,9 +37,136 @@ interface VagosInscritosPanelProps {
   canViewFinancial: boolean;
   isExportingPdf: boolean;
   onRegistrarPago: (inscripcion: Inscripcion) => void;
+  onRegistrarDevolucion: (inscripcion: Inscripcion) => void;
+  onEditarMonto: (inscripcion: Inscripcion) => void;
   onDesinscribir: (inscripcionId: string) => Promise<void>;
   onExportarPdf: () => Promise<void>;
   onReloadTour: () => Promise<void>;
+}
+
+interface InscripcionActionsProps {
+  item: Inscripcion;
+  isReadOnly: boolean;
+  canViewFinancial: boolean;
+  isStacked: boolean;
+  onRegistrarPago: (inscripcion: Inscripcion) => void;
+  onRegistrarDevolucion: (inscripcion: Inscripcion) => void;
+  onEditarMonto: (inscripcion: Inscripcion) => void;
+  onRequestDesinscribir: (inscripcion: Inscripcion) => void;
+}
+
+function InscripcionActions({
+  item,
+  isReadOnly,
+  canViewFinancial,
+  isStacked,
+  onRegistrarPago,
+  onRegistrarDevolucion,
+  onEditarMonto,
+  onRequestDesinscribir,
+}: InscripcionActionsProps) {
+  const isCancelada = item.estado === "cancelado";
+  const hasSaldo = saldoDe(item) > 0.01;
+  const canRefund = item.montoPagado > 0.01;
+  const canManageMoney = canViewFinancial && !isReadOnly && !isCancelada;
+  const buttonWidth = isStacked ? "w-full sm:w-auto" : "";
+  const pagoHint = isMontoPorDefinir(item) ? "Define el monto acordado para poder registrar pagos" : undefined;
+
+  return (
+    <div className={isStacked ? "flex w-full flex-col gap-2 sm:flex-row sm:flex-wrap" : "flex flex-wrap items-center gap-2"}>
+      {canManageMoney ? (
+        <Button
+          className={buttonWidth}
+          disabled={!hasSaldo}
+          onClick={() => onRegistrarPago(item)}
+          size={isStacked ? "default" : "sm"}
+          title={pagoHint}
+          type="button"
+        >
+          Registrar pago
+        </Button>
+      ) : null}
+      {canManageMoney ? (
+        <Button
+          className={buttonWidth}
+          onClick={() => onEditarMonto(item)}
+          size={isStacked ? "default" : "sm"}
+          type="button"
+          variant="tonal"
+        >
+          <Pencil aria-hidden="true" size={14} />
+          {isMontoPorDefinir(item) ? "Definir monto" : "Editar monto"}
+        </Button>
+      ) : null}
+      {canViewFinancial && canRefund && !isReadOnly ? (
+        <Button
+          className={buttonWidth}
+          onClick={() => onRegistrarDevolucion(item)}
+          size={isStacked ? "default" : "sm"}
+          type="button"
+          variant="secondary"
+        >
+          Devolver
+        </Button>
+      ) : null}
+      {!isReadOnly && !isCancelada ? (
+        <Button
+          aria-label={`Desinscribir a ${item.vagoNombre}`}
+          className={`${buttonWidth} text-content-secondary hover:text-signal-danger`}
+          onClick={() => onRequestDesinscribir(item)}
+          size={isStacked ? "default" : "icon"}
+          title="Desinscribir"
+          type="button"
+          variant="ghost"
+        >
+          <UserMinus aria-hidden="true" size={16} />
+          {isStacked ? "Desinscribir" : null}
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+function MontoTotalCell({ item }: { item: Inscripcion }) {
+  if (isMontoPorDefinir(item)) {
+    return <Badge tone="warning">Monto por definir</Badge>;
+  }
+  return <>${item.montoTotal.toFixed(2)}</>;
+}
+
+function SaldoCell({ item }: { item: Inscripcion }) {
+  const saldo = saldoDe(item);
+  return <span className={saldo > 0.01 ? "font-medium text-signal-danger" : "text-content-secondary"}>${saldo.toFixed(2)}</span>;
+}
+
+function DetailItem({ label, value, isWide = false }: { label: string; value: string; isWide?: boolean }) {
+  return (
+    <div className={isWide ? "sm:col-span-2" : undefined}>
+      <p className="font-semibold text-content-secondary">{label}</p>
+      <p className="whitespace-pre-wrap">{value}</p>
+    </div>
+  );
+}
+
+function VagoDetail({ vago }: { vago: Vago }) {
+  const emergencia = vago.contactoEmergenciaNombre
+    ? [vago.contactoEmergenciaNombre, vago.contactoEmergenciaTel].filter(Boolean).join(" - ")
+    : EMPTY_VALUE;
+
+  return (
+    <div className="grid max-h-[70vh] gap-x-6 gap-y-4 overflow-y-auto pr-2 text-sm text-content sm:grid-cols-2">
+      <DetailItem isWide label="Nombre completo" value={`${vago.nombre} ${vago.apellido}`} />
+      <DetailItem label="DUI" value={vago.dui || EMPTY_VALUE} />
+      <DetailItem label="Género" value={vago.genero || EMPTY_VALUE} />
+      <DetailItem label="Edad" value={calculateAge(vago.fechaNacimiento)} />
+      <DetailItem label="Nivel de experiencia" value={vago.nivelExperiencia || vago.nivelExperienciaId || EMPTY_VALUE} />
+      <DetailItem isWide label="Email" value={vago.email || EMPTY_VALUE} />
+      <DetailItem isWide label="Teléfono" value={vago.telefono || EMPTY_VALUE} />
+      <DetailItem isWide label="Contacto de emergencia" value={emergencia} />
+      {vago.restriccionesMedicas ? <DetailItem isWide label="Restricciones médicas" value={vago.restriccionesMedicas} /> : null}
+      <DetailItem isWide label="Notas internas" value={vago.notasInternas || EMPTY_VALUE} />
+    </div>
+  );
 }
 
 export function VagosInscritosPanel({
@@ -50,6 +176,8 @@ export function VagosInscritosPanel({
   canViewFinancial,
   isExportingPdf,
   onRegistrarPago,
+  onRegistrarDevolucion,
+  onEditarMonto,
   onDesinscribir,
   onExportarPdf,
   onReloadTour,
@@ -65,6 +193,8 @@ export function VagosInscritosPanel({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [selectedVagoDetail, setSelectedVagoDetail] = useState<Vago | null>(null);
   const [isLoadingVago, setIsLoadingVago] = useState(false);
+  const [inscripcionToRemove, setInscripcionToRemove] = useState<Inscripcion | null>(null);
+  const [isRemoving, setIsRemoving] = useState(false);
 
   const handleViewVago = async (vagoId: string) => {
     setIsLoadingVago(true);
@@ -87,22 +217,20 @@ export function VagosInscritosPanel({
     () => inscripciones.filter((item) => item.estado !== "cancelado"),
     [inscripciones],
   );
+  const visibles = useMemo(() => {
+    const canceladasConCobro = inscripciones.filter(
+      (item) => item.estado === "cancelado" && item.montoPagado > 0.01,
+    );
+    return [...activas, ...canceladasConCobro];
+  }, [activas, inscripciones]);
 
   const handleSelectAll = (checked: boolean) => {
-    if (checked) {
-      setSelectedIds(new Set(activas.map((i) => i.id)));
-    } else {
-      setSelectedIds(new Set());
-    }
+    setSelectedIds(checked ? new Set(activas.map((i) => i.id)) : new Set());
   };
 
   const handleSelectVisibleRows = (visibleRowKeys: string[], checked: boolean) => {
     const nextSelected = new Set(selectedIds);
-    if (checked) {
-      visibleRowKeys.forEach((id) => nextSelected.add(id));
-    } else {
-      visibleRowKeys.forEach((id) => nextSelected.delete(id));
-    }
+    visibleRowKeys.forEach((id) => (checked ? nextSelected.add(id) : nextSelected.delete(id)));
     setSelectedIds(nextSelected);
   };
 
@@ -119,14 +247,12 @@ export function VagosInscritosPanel({
     setSelectedIds(newSelected);
   };
 
-  const getSelectedIdsArray = () => Array.from(selectedIds);
-
-  const handleSendReminder = async () => {
+  const sendBulk = async (send: (ids: string[]) => Promise<unknown>, close: () => void) => {
     setIsSending(true);
     setErrorMessage(null);
     try {
-      await notificacionesService.sendManualReminder(tourId, reminderBody, getSelectedIdsArray());
-      setReminderOpen(false);
+      await send(Array.from(selectedIds));
+      close();
       setSelectedIds(new Set());
       await onReloadTour();
     } catch (error) {
@@ -136,56 +262,91 @@ export function VagosInscritosPanel({
     }
   };
 
-  const handleSendPhotos = async () => {
-    setIsSending(true);
-    setErrorMessage(null);
-    try {
-      await notificacionesService.sendPhotosLink(tourId, photosBody, getSelectedIdsArray());
-      setPhotosOpen(false);
-      setSelectedIds(new Set());
-      await onReloadTour();
-    } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-    } finally {
-      setIsSending(false);
-    }
-  };
+  const handleSendReminder = () =>
+    sendBulk((ids) => notificacionesService.sendManualReminder(tourId, reminderBody, ids), () => setReminderOpen(false));
 
-  const handleDelete = async (item: Inscripcion) => {
-    if (window.confirm(`¿Estás seguro de desinscribir a ${item.vagoNombre}?`)) {
-      await onDesinscribir(item.id);
+  const handleSendPhotos = () =>
+    sendBulk((ids) => notificacionesService.sendPhotosLink(tourId, photosBody, ids), () => setPhotosOpen(false));
+
+  const handleConfirmRemove = async () => {
+    if (!inscripcionToRemove) {
+      return;
+    }
+    setIsRemoving(true);
+    try {
+      await onDesinscribir(inscripcionToRemove.id);
       setSelectedIds((prev) => {
         const next = new Set(prev);
-        next.delete(item.id);
+        next.delete(inscripcionToRemove.id);
         return next;
       });
+      setInscripcionToRemove(null);
+    } finally {
+      setIsRemoving(false);
     }
   };
+
+  const renderNameButton = (item: Inscripcion) => (
+    <button
+      className="min-h-9 text-left font-semibold text-accent underline-offset-2 hover:underline disabled:opacity-50"
+      disabled={isLoadingVago}
+      onClick={() => void handleViewVago(item.vagoId)}
+      title="Ver detalles del vago"
+      type="button"
+    >
+      {item.estado === "cancelado" ? `${item.vagoNombre} (cancelado)` : item.vagoNombre}
+    </button>
+  );
+
+  const renderActions = (item: Inscripcion, isStacked: boolean) => (
+    <InscripcionActions
+      canViewFinancial={canViewFinancial}
+      isReadOnly={isReadOnly}
+      isStacked={isStacked}
+      item={item}
+      onEditarMonto={onEditarMonto}
+      onRegistrarDevolucion={onRegistrarDevolucion}
+      onRegistrarPago={onRegistrarPago}
+      onRequestDesinscribir={setInscripcionToRemove}
+    />
+  );
+
+  const selectionCheckbox = (item: Inscripcion) => (
+    <input
+      aria-label={`Seleccionar a ${item.vagoNombre}`}
+      checked={selectedIds.has(item.id)}
+      className="h-4 w-4 accent-accent"
+      onChange={(event) => handleSelectRow(item.id, event.target.checked)}
+      type="checkbox"
+    />
+  );
+
+  const bulkFooter = (onCancel: () => void, onSend: () => Promise<void>) => (
+    <>
+      <Button onClick={onCancel} type="button" variant="secondary">
+        Cancelar
+      </Button>
+      <Button isLoading={isSending} loadingLabel="Enviando..." onClick={() => void onSend()} type="button">
+        Enviar a {selectedIds.size} vagos
+      </Button>
+    </>
+  );
 
   return (
     <Card>
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h3 className="flex items-center gap-2 font-heading text-xl">
-          <Users size={20} strokeWidth={1.8} />
-          Vagos Inscritos
+          <Users aria-hidden="true" size={20} strokeWidth={1.8} />
+          Vagos inscritos
         </h3>
         {!isReadOnly && selectedIds.size > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-md bg-primary/10 px-3 py-1.5 text-sm text-primary-dark">
+          <div className="flex flex-wrap items-center gap-2 rounded-md bg-accent/10 px-3 py-1.5 text-sm text-content">
             <span className="font-semibold">{selectedIds.size} seleccionados</span>
-            <span className="mx-1 hidden sm:inline">|</span>
-            <Button
-              variant="secondary"
-              className="px-2 py-1 text-xs"
-              onClick={() => setReminderOpen(true)}
-            >
-              <Mail size={14} className="mr-1" /> Enviar recordatorio
+            <Button onClick={() => setReminderOpen(true)} size="sm" type="button" variant="secondary">
+              <Mail aria-hidden="true" size={14} /> Enviar recordatorio
             </Button>
-            <Button
-              variant="secondary"
-              className="px-2 py-1 text-xs"
-              onClick={() => setPhotosOpen(true)}
-            >
-              <ImageIcon size={14} className="mr-1" /> Enviar fotos
+            <Button onClick={() => setPhotosOpen(true)} size="sm" type="button" variant="secondary">
+              <ImageIcon aria-hidden="true" size={14} /> Enviar fotos
             </Button>
           </div>
         )}
@@ -198,11 +359,12 @@ export function VagosInscritosPanel({
         mobilePageSize={8}
         renderMobileToolbar={(visibleRowKeys) =>
           !isReadOnly && visibleRowKeys.length > 0 ? (
-            <label className="flex items-center gap-2 rounded-md border border-border bg-slate-50 px-3 py-2 text-sm">
+            <label className="flex min-h-11 items-center gap-2 rounded-md border border-separator bg-card-muted px-3 py-2 text-sm">
               <input
-                type="checkbox"
                 checked={isPageFullySelected(visibleRowKeys)}
+                className="h-4 w-4 accent-accent"
                 onChange={(event) => handleSelectVisibleRows(visibleRowKeys, event.target.checked)}
+                type="checkbox"
               />
               <span>Seleccionar todos en esta página ({visibleRowKeys.length})</span>
             </label>
@@ -210,10 +372,12 @@ export function VagosInscritosPanel({
         }
         headers={[
           <input
-            type="checkbox"
+            aria-label="Seleccionar todos"
             checked={activas.length > 0 && selectedIds.size === activas.length}
+            className="h-4 w-4 accent-accent"
             onChange={(e) => handleSelectAll(e.target.checked)}
             title="Seleccionar todos"
+            type="checkbox"
           />,
           "Nombre",
           "Teléfono",
@@ -222,247 +386,121 @@ export function VagosInscritosPanel({
           "Acciones",
         ]}
         renderMobileCard={(row: TableRow) => {
-          const item = activas.find((inscripcion) => inscripcion.id === row.key);
+          const item = visibles.find((inscripcion) => inscripcion.id === row.key);
           if (!item) {
             return null;
           }
-          const saldo = Math.max(0, item.montoTotal - item.montoPagado);
-          const hasSaldo = saldo > 0.01;
           return (
             <DataCard
               key={item.id}
-              leading={
-                !isReadOnly ? (
-                  <input
-                    type="checkbox"
-                    checked={selectedIds.has(item.id)}
-                    onChange={(event) => handleSelectRow(item.id, event.target.checked)}
-                  />
-                ) : undefined
-              }
-              title={
-                <button
-                  type="button"
-                  className={`text-left ${isLoadingVago ? "opacity-50" : "font-semibold text-[#0d6efd] underline-offset-2 hover:underline"}`}
-                  onClick={() => void handleViewVago(item.vagoId)}
-                  disabled={isLoadingVago}
-                >
-                  {item.vagoNombre}
-                </button>
-              }
+              leading={!isReadOnly ? selectionCheckbox(item) : undefined}
+              title={renderNameButton(item)}
               fields={[
-                { label: "Teléfono", value: item.vagoTelefono || "—" },
-                { label: "Email", value: item.vagoEmail || "—" },
+                { label: "Teléfono", value: item.vagoTelefono || EMPTY_VALUE },
+                { label: "Email", value: item.vagoEmail || EMPTY_VALUE },
                 ...(canViewFinancial
                   ? [
-                      { label: "Total", value: `$${item.montoTotal.toFixed(2)}` },
+                      { label: "Total", value: <MontoTotalCell item={item} /> },
                       { label: "Pagado", value: `$${item.montoPagado.toFixed(2)}` },
-                      {
-                        label: "Pendiente",
-                        value: (
-                          <span className={hasSaldo ? "font-medium text-danger" : "text-neutral"}>
-                            ${saldo.toFixed(2)}
-                          </span>
-                        ),
-                      },
+                      { label: "Pendiente", value: <SaldoCell item={item} /> },
                     ]
                   : []),
               ]}
-              actions={
-                <div className="flex w-full flex-col gap-2 sm:flex-row">
-                  {canViewFinancial ? (
-                    <Button
-                      className="min-h-11 w-full sm:w-auto"
-                      disabled={isReadOnly || !hasSaldo}
-                      onClick={() => onRegistrarPago(item)}
-                      type="button"
-                      variant="secondary"
-                    >
-                      Registrar Pago
-                    </Button>
-                  ) : null}
-                  {!isReadOnly ? (
-                    <Button
-                      className="min-h-11 w-full sm:w-auto"
-                      onClick={() => void handleDelete(item)}
-                      type="button"
-                      variant="ghost"
-                    >
-                      <UserMinus size={16} className="mr-1 inline" />
-                      Desinscribir
-                    </Button>
-                  ) : null}
-                </div>
-              }
+              actions={renderActions(item, true)}
             />
           );
         }}
-        rows={activas.map((item) => {
-          const saldo = Math.max(0, item.montoTotal - item.montoPagado);
-          const hasSaldo = saldo > 0.01;
-          return {
-            key: item.id,
-            cells: [
-              <input
-                type="checkbox"
-                checked={selectedIds.has(item.id)}
-                onChange={(e) => handleSelectRow(item.id, e.target.checked)}
-              />,
-              <button
-                type="button"
-                className={`text-left ${isLoadingVago ? 'opacity-50' : 'font-semibold text-[#0d6efd] underline-offset-2 hover:underline'}`}
-                onClick={() => void handleViewVago(item.vagoId)}
-                title="Ver detalles del vago"
-                disabled={isLoadingVago}
-              >
-                {item.vagoNombre}
-              </button>,
-              item.vagoTelefono || "—",
-              item.vagoEmail || "—",
-              ...(canViewFinancial
-                ? [
-                    `$${item.montoTotal.toFixed(2)}`,
-                    `$${item.montoPagado.toFixed(2)}`,
-                    <span className={hasSaldo ? "text-danger font-medium" : "text-neutral"}>
-                      ${saldo.toFixed(2)}
-                    </span>,
-                  ]
-                : []),
-              <div className="flex items-center gap-2">
-                {canViewFinancial ? (
-                  <Button
-                    className="px-2 py-1 text-xs"
-                    disabled={isReadOnly || !hasSaldo}
-                    onClick={() => onRegistrarPago(item)}
-                    type="button"
-                    variant="secondary"
-                  >
-                    Registrar Pago
-                  </Button>
-                ) : null}
-                {!isReadOnly && (
-                  <Button
-                    className="px-2 py-1 text-xs text-neutral hover:text-danger"
-                    disabled={isReadOnly}
-                    onClick={() => void handleDelete(item)}
-                    type="button"
-                    variant="ghost"
-                    title="Desinscribir"
-                  >
-                    <UserMinus size={16} />
-                  </Button>
-                )}
-              </div>,
-            ],
-          };
-        })}
+        rows={visibles.map((item) => ({
+          key: item.id,
+          cells: [
+            selectionCheckbox(item),
+            renderNameButton(item),
+            item.vagoTelefono || EMPTY_VALUE,
+            item.vagoEmail || EMPTY_VALUE,
+            ...(canViewFinancial
+              ? [<MontoTotalCell item={item} />, `$${item.montoPagado.toFixed(2)}`, <SaldoCell item={item} />]
+              : []),
+            renderActions(item, false),
+          ],
+        }))}
       />
 
       <div className="mt-4 flex justify-end">
         {!isReadOnly && (
           <Button
-            className="inline-flex items-center gap-2"
-            variant="ghost"
+            isLoading={isExportingPdf}
+            loadingLabel="Exportando PDF..."
             onClick={() => void onExportarPdf()}
-            disabled={isExportingPdf}
+            type="button"
+            variant="secondary"
           >
-            <FileDown size={16} strokeWidth={1.8} />
-            {isExportingPdf ? "Exportando PDF..." : "Exportar listado PDF"}
+            <FileDown aria-hidden="true" size={16} strokeWidth={1.8} />
+            Exportar listado PDF
           </Button>
         )}
       </div>
 
-      {/* Modales de acciones masivas */}
-      <Modal isOpen={reminderOpen} onClose={() => setReminderOpen(false)} size="md" title={`Enviar recordatorio a ${selectedIds.size} vagos`}>
-        <label className="mb-2 flex flex-col gap-1 text-sm">
-          <span>Mensaje (HTML simple)</span>
-          <textarea
-            className="min-h-28 rounded-md border border-border px-3 py-2"
-            value={reminderBody}
-            onChange={(event) => setReminderBody(event.target.value)}
-          />
-        </label>
-        <div className="flex justify-end gap-2 mt-4">
-          <Button type="button" variant="ghost" onClick={() => setReminderOpen(false)}>
-            Cancelar
-          </Button>
-          <Button type="button" disabled={isSending} onClick={() => void handleSendReminder()}>
-            {isSending ? "Enviando..." : "Enviar"}
-          </Button>
-        </div>
+      <Modal
+        footer={bulkFooter(() => setReminderOpen(false), handleSendReminder)}
+        isOpen={reminderOpen}
+        onClose={() => setReminderOpen(false)}
+        size="md"
+        title={`Enviar recordatorio a ${selectedIds.size} vagos`}
+      >
+        <Textarea
+          hint="Los vagos sin email registrado no recibirán este mensaje."
+          label="Mensaje (HTML simple)"
+          onChange={(event) => setReminderBody(event.target.value)}
+          rows={5}
+          value={reminderBody}
+        />
       </Modal>
 
-      <Modal isOpen={photosOpen} onClose={() => setPhotosOpen(false)} size="md" title={`Enviar fotos a ${selectedIds.size} vagos`}>
-        <p className="mb-2 text-sm text-neutral">Se adjuntará el enlace de la carpeta Drive si existe.</p>
-        <label className="mb-2 flex flex-col gap-1 text-sm">
-          <span>Mensaje</span>
-          <textarea
-            className="min-h-24 rounded-md border border-border px-3 py-2"
-            value={photosBody}
-            onChange={(event) => setPhotosBody(event.target.value)}
-          />
-        </label>
-        <div className="flex justify-end gap-2 mt-4">
-          <Button type="button" variant="ghost" onClick={() => setPhotosOpen(false)}>
-            Cancelar
-          </Button>
-          <Button type="button" disabled={isSending} onClick={() => void handleSendPhotos()}>
-            {isSending ? "Enviando..." : "Enviar"}
-          </Button>
-        </div>
+      <Modal
+        footer={bulkFooter(() => setPhotosOpen(false), handleSendPhotos)}
+        isOpen={photosOpen}
+        onClose={() => setPhotosOpen(false)}
+        size="md"
+        title={`Enviar fotos a ${selectedIds.size} vagos`}
+      >
+        <Textarea
+          hint="Se adjuntará el enlace de la carpeta de Drive. Los vagos sin email no lo recibirán."
+          label="Mensaje"
+          onChange={(event) => setPhotosBody(event.target.value)}
+          rows={4}
+          value={photosBody}
+        />
       </Modal>
 
-      <Modal isOpen={Boolean(selectedVagoDetail)} onClose={() => setSelectedVagoDetail(null)} size="md" title="Detalles del vago">
-        {selectedVagoDetail ? (
-          <div className="grid gap-y-4 gap-x-6 sm:grid-cols-2 text-sm text-textDark max-h-[70vh] overflow-y-auto pr-2">
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Nombre Completo</p>
-              <p>{selectedVagoDetail.nombre} {selectedVagoDetail.apellido}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">DUI</p>
-              <p>{selectedVagoDetail.dui || "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Género</p>
-              <p>{selectedVagoDetail.genero || "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Edad</p>
-              <p>{selectedVagoDetail.fechaNacimiento ? calculateAge(selectedVagoDetail.fechaNacimiento) : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Nivel de Experiencia</p>
-              <p>{selectedVagoDetail.nivelExperiencia || selectedVagoDetail.nivelExperienciaId || "—"}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Email</p>
-              <p>{selectedVagoDetail.email}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Teléfono</p>
-              <p>{selectedVagoDetail.telefono}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Contacto de Emergencia</p>
-              <p>{selectedVagoDetail.contactoEmergenciaNombre ? `${selectedVagoDetail.contactoEmergenciaNombre} - ${selectedVagoDetail.contactoEmergenciaTel}` : "—"}</p>
-            </div>
-            {selectedVagoDetail.restriccionesMedicas ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Restricciones Médicas</p>
-                <p className="whitespace-pre-wrap">{selectedVagoDetail.restriccionesMedicas}</p>
-              </div>
-            ) : null}
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Notas Internas</p>
-              <p className="whitespace-pre-wrap">{selectedVagoDetail.notasInternas || "—"}</p>
-            </div>
-          </div>
-        ) : null}
-        <div className="mt-6 flex justify-end">
-          <Button variant="ghost" onClick={() => setSelectedVagoDetail(null)}>Cerrar</Button>
-        </div>
+      <Modal
+        footer={
+          <Button onClick={() => setSelectedVagoDetail(null)} type="button" variant="secondary">
+            Cerrar
+          </Button>
+        }
+        isOpen={Boolean(selectedVagoDetail)}
+        onClose={() => setSelectedVagoDetail(null)}
+        size="md"
+        title="Detalles del vago"
+      >
+        {selectedVagoDetail ? <VagoDetail vago={selectedVagoDetail} /> : null}
       </Modal>
+
+      <ConfirmDialog
+        confirmLabel="Desinscribir"
+        confirmingLabel="Desinscribiendo..."
+        isConfirming={isRemoving}
+        isDestructive
+        isOpen={inscripcionToRemove !== null}
+        message={
+          inscripcionToRemove
+            ? `${inscripcionToRemove.vagoNombre} dejará de ocupar un cupo en este tour. Sus pagos registrados se conservan.`
+            : ""
+        }
+        onCancel={() => setInscripcionToRemove(null)}
+        onConfirm={() => void handleConfirmRemove()}
+        title="¿Desinscribir a este vago?"
+      />
     </Card>
   );
 }

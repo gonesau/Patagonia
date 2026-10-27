@@ -1,8 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
 import { AlertMessage } from "@/components/ui/AlertMessage";
+import { Select } from "@/components/ui/Select";
+import { Textarea } from "@/components/ui/Textarea";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
 
@@ -11,7 +13,7 @@ export interface RegistrarPagoModalSubmitPayload {
   monto: number;
   metodoPagoId: string;
   metodoPagoNombre?: string;
-  comprobante: File | null;
+  comprobantes: File[];
   notas?: string;
 }
 
@@ -24,41 +26,24 @@ interface RegistrarPagoModalProps {
   onSubmit: (payload: RegistrarPagoModalSubmitPayload) => Promise<boolean>;
 }
 
-export function RegistrarPagoModal({
-  isOpen,
-  inscripcion,
-  paymentMethods,
-  isSubmitting,
-  onClose,
-  onSubmit,
-}: RegistrarPagoModalProps) {
-  const saldo = useMemo(() => {
-    if (!inscripcion) {
-      return 0;
-    }
-    return Math.max(0, inscripcion.montoTotal - inscripcion.montoPagado);
-  }, [inscripcion]);
+type RegistrarPagoContentProps = Omit<RegistrarPagoModalProps, "isOpen" | "inscripcion"> & {
+  inscripcion: Inscripcion;
+};
 
-  const [monto, setMonto] = useState<number>(0);
-  const [metodoPagoId, setMetodoPagoId] = useState<string>("");
-  const [comprobante, setComprobante] = useState<File | null>(null);
-  const [notas, setNotas] = useState<string>("");
-  const [localError, setLocalError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-    setMonto(saldo);
-    setMetodoPagoId("");
-    setComprobante(null);
-    setNotas("");
-    setLocalError(null);
-  }, [isOpen, saldo]);
-
-  if (!inscripcion) {
+export function RegistrarPagoModal({ isOpen, inscripcion, ...props }: RegistrarPagoModalProps) {
+  if (!isOpen || !inscripcion) {
     return null;
   }
+  return <RegistrarPagoContent key={inscripcion.id} inscripcion={inscripcion} {...props} />;
+}
+
+function RegistrarPagoContent({ inscripcion, paymentMethods, isSubmitting, onClose, onSubmit }: RegistrarPagoContentProps) {
+  const saldo = Math.max(0, inscripcion.montoTotal - inscripcion.montoPagado);
+  const [monto, setMonto] = useState<number>(saldo);
+  const [metodoPagoId, setMetodoPagoId] = useState<string>("");
+  const [comprobantes, setComprobantes] = useState<File[]>([]);
+  const [notas, setNotas] = useState<string>("");
+  const [localError, setLocalError] = useState<string | null>(null);
 
   const handleSubmit = async () => {
     setLocalError(null);
@@ -80,7 +65,7 @@ export function RegistrarPagoModal({
       monto,
       metodoPagoId,
       metodoPagoNombre: metodoSeleccionado?.nombre,
-      comprobante,
+      comprobantes,
       notas: notas.trim() ? notas.trim() : undefined,
     });
     if (success) {
@@ -88,34 +73,61 @@ export function RegistrarPagoModal({
     }
   };
 
+  const contacto = [inscripcion.vagoTelefono, inscripcion.vagoEmail].filter(Boolean).join(" · ") || "—";
+
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" title="Registrar pago">
-      <div className="space-y-3">
-        <section className="grid gap-2 rounded-md border border-border bg-surface px-4 py-3 text-sm sm:grid-cols-2">
+    <Modal
+      footer={
+        <>
+          <Button disabled={isSubmitting} onClick={onClose} type="button" variant="secondary">
+            Cancelar
+          </Button>
+          <Button
+            disabled={saldo <= 0}
+            isLoading={isSubmitting}
+            loadingLabel="Registrando..."
+            onClick={() => void handleSubmit()}
+            type="button"
+          >
+            Registrar pago
+          </Button>
+        </>
+      }
+      isOpen
+      onClose={onClose}
+      size="md"
+      title="Registrar pago"
+    >
+      <div className="space-y-4">
+        <section className="grid gap-2 rounded-md border border-separator bg-card-muted px-4 py-3 text-sm sm:grid-cols-2">
           <div>
-            <p className="text-neutral">Vago</p>
-            <p className="font-semibold text-textDark">{inscripcion.vagoNombre}</p>
+            <p className="text-content-secondary">Vago</p>
+            <p className="font-semibold text-content">{inscripcion.vagoNombre}</p>
           </div>
           <div>
-            <p className="text-neutral">Contacto</p>
-            <p className="text-textDark">{inscripcion.vagoEmail}</p>
+            <p className="text-content-secondary">Contacto</p>
+            <p className="text-content">{contacto}</p>
           </div>
           <div>
-            <p className="text-neutral">Monto acordado</p>
-            <p className="font-mono text-textDark">${inscripcion.montoTotal.toFixed(2)}</p>
+            <p className="text-content-secondary">Monto acordado</p>
+            <p className="font-mono text-content">${inscripcion.montoTotal.toFixed(2)}</p>
           </div>
           <div>
-            <p className="text-neutral">Pagado</p>
-            <p className="font-mono text-success">${inscripcion.montoPagado.toFixed(2)}</p>
+            <p className="text-content-secondary">Pagado</p>
+            <p className="font-mono text-signal-success">${inscripcion.montoPagado.toFixed(2)}</p>
           </div>
           <div className="sm:col-span-2">
-            <p className="text-neutral">Saldo pendiente</p>
-            <p className="font-mono text-lg font-semibold text-danger">${saldo.toFixed(2)}</p>
+            <p className="text-content-secondary">Saldo pendiente</p>
+            <p className="font-mono text-lg font-semibold text-signal-danger">${saldo.toFixed(2)}</p>
           </div>
         </section>
 
         <Input
+          data-autofocus
           disabled={isSubmitting}
+          hint={`Hasta $${saldo.toFixed(2)}. Para un abono parcial escribe un monto menor.`}
+          inputMode="decimal"
+          isRequired
           label="Monto del pago (USD)"
           min={0}
           onChange={(event) => setMonto(Number(event.target.value))}
@@ -124,55 +136,39 @@ export function RegistrarPagoModal({
           value={monto}
         />
 
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Método de pago</span>
-          <select
-            className="rounded-md border border-border bg-white px-3 py-2"
-            disabled={isSubmitting}
-            onChange={(event) => setMetodoPagoId(event.target.value)}
-            value={metodoPagoId}
-          >
-            <option value="">Selecciona</option>
-            {paymentMethods.map((item) => (
-              <option key={item.id} value={item.id}>
-                {item.nombre}
-              </option>
-            ))}
-          </select>
-        </label>
+        <Select
+          disabled={isSubmitting}
+          isRequired
+          label="Método de pago"
+          onChange={(event) => setMetodoPagoId(event.target.value)}
+          options={paymentMethods.map((item) => ({ value: item.id, label: item.nombre }))}
+          placeholderOption="Selecciona un método"
+          value={metodoPagoId}
+        />
 
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Comprobante (opcional)</span>
+        <label className="flex flex-col gap-1 text-sm text-content">
+          <span className="font-medium">Comprobantes (opcional)</span>
           <input
             accept="image/*,.pdf,application/pdf"
-            className="text-sm"
+            className="text-sm file:mr-3 file:min-h-10 file:rounded-md file:border-0 file:bg-accent/10 file:px-3 file:font-semibold file:text-accent"
             disabled={isSubmitting}
-            onChange={(event) => setComprobante(event.target.files?.[0] ?? null)}
+            multiple
+            onChange={(event) => setComprobantes(Array.from(event.target.files ?? []))}
             type="file"
           />
+          <span className="text-xs text-content-secondary">Imágenes o PDF de la transferencia o recibo.</span>
         </label>
 
-        <label className="flex flex-col gap-1 text-sm">
-          <span className="font-medium">Notas (opcional)</span>
-          <textarea
-            className="min-h-[60px] rounded-md border border-border bg-white px-3 py-2 text-sm"
-            disabled={isSubmitting}
-            maxLength={200}
-            onChange={(event) => setNotas(event.target.value)}
-            value={notas}
-          />
-        </label>
+        <Textarea
+          disabled={isSubmitting}
+          label="Notas (opcional)"
+          maxLength={200}
+          onChange={(event) => setNotas(event.target.value)}
+          rows={2}
+          value={notas}
+        />
 
         {localError ? <AlertMessage message={localError} type="error" /> : null}
-
-        <div className="flex justify-end gap-2 pt-2">
-          <Button disabled={isSubmitting} onClick={onClose} type="button" variant="ghost">
-            Cancelar
-          </Button>
-          <Button disabled={isSubmitting || saldo <= 0} onClick={() => void handleSubmit()} type="button">
-            {isSubmitting ? "Registrando..." : "Registrar pago"}
-          </Button>
-        </div>
       </div>
     </Modal>
   );

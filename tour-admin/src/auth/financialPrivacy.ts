@@ -23,5 +23,12 @@ export function stripInscripcionFinancials(
   if (canSeeFinancials(role)) {
     return inscripcion;
   }
-  return { ...inscripcion, montoTotal: 0, montoPagado: 0, estadoPago: "pendiente" };
+  return {
+    ...inscripcion,
+    montoTotal: 0,
+    montoCobrado: 0,
+    montoDevuelto: 0,
+    montoPagado: 0,
+    estadoPago: "pendiente",
+  };
 }

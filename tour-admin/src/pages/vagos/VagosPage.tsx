@@ -19,6 +19,7 @@ import { inscripcionesVagoService } from "@/services/inscripcionesVagoService";
 import { toursService } from "@/services/toursService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import { softDeleteService } from "@/services/softDeleteService";
+import { calculateAgeLabel, toValidDate } from "@/utils/dateValue";
 import { formatDui, formatPhone, normalizeDui, normalizePhone } from "@/utils/inputMasks";
 import { vagoFormSchema, type VagoFormValues } from "@/utils/validaciones";
 import type { NivelExperiencia } from "@/types/nivelExperiencia.types";
@@ -44,39 +45,17 @@ const defaultValues: VagoFormValues = {
   notasInternas: "",
 };
 
-function toDateInputValue(value: any): string {
-  if (!value) {
-    return "";
-  }
-  let d: Date;
-  if (typeof value.toDate === "function") {
-    d = value.toDate();
-  } else {
-    d = value instanceof Date ? value : new Date(value);
-  }
-  if (Number.isNaN(d.getTime())) {
+function toDateInputValue(value: unknown): string {
+  const date = toValidDate(value);
+  if (!date) {
     return "";
   }
   const pad = (n: number) => n.toString().padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
-function calculateAge(value: any): string {
-  if (!value) return "N/A";
-  let d: Date;
-  if (typeof value.toDate === "function") {
-    d = value.toDate();
-  } else {
-    d = value instanceof Date ? value : new Date(value);
-  }
-  if (Number.isNaN(d.getTime())) return "N/A";
-  const today = new Date();
-  let age = today.getFullYear() - d.getFullYear();
-  const m = today.getMonth() - d.getMonth();
-  if (m < 0 || (m === 0 && today.getDate() < d.getDate())) {
-    age--;
-  }
-  return age.toString();
+function calculateAge(value: unknown): string {
+  return calculateAgeLabel(value, "N/A");
 }
 const SEARCH_DEBOUNCE_MS = 300;
 const VAGOS_PAGE_SIZE = 20;
@@ -400,16 +379,19 @@ export function VagosPage() {
             <AlertMessage type="error" message={form.formState.errors.root.message} />
           ) : null}
           <div className="grid gap-3 md:grid-cols-2">
-            <Input label="Nombre" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
-            <Input label="Apellido" {...form.register("apellido")} error={form.formState.errors.apellido?.message} />
+            <Input isRequired label="Nombre" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
+            <Input isRequired label="Apellido" {...form.register("apellido")} error={form.formState.errors.apellido?.message} />
             <Input
-              label="Email"
+              label="Email (opcional)"
               type="email"
+              autoComplete="email"
               {...form.register("email")}
               error={form.formState.errors.email?.message}
             />
             <Input
+              isRequired
               label="Teléfono"
+              hint="8 dígitos, por ejemplo 7012-3456"
               type="tel"
               inputMode="tel"
               mask={formatPhone}

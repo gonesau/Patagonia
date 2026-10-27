@@ -88,9 +88,6 @@ function enmascararNombre(nombre, apellido) {
 }
 function camposFaltantesDe(candidato) {
     const faltantes = [];
-    if (!candidato.email?.trim()) {
-        faltantes.push("email");
-    }
     if (!candidato.telefono?.trim()) {
         faltantes.push("telefono");
     }
@@ -226,27 +223,23 @@ function validarAltaPublica(datos) {
         return "Nombre y apellido son obligatorios.";
     }
     const email = datos.email?.trim() ? normalizarEmail(datos.email) : "";
-    const telefono = datos.telefono?.trim() ? normalizarTelefonoRegistro(datos.telefono) : null;
-    if (!email && !telefono) {
-        return "Indicá teléfono o email.";
+    if (!datos.telefono?.trim()) {
+        return "El teléfono es obligatorio para poder contactarte.";
     }
-    if (datos.email?.trim() && !email) {
-        return "Correo inválido.";
+    if (!normalizarTelefonoRegistro(datos.telefono)) {
+        return "Revisá el teléfono: escribí 8 dígitos, por ejemplo 7012-3456.";
     }
     if (datos.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-        return "Correo inválido.";
-    }
-    if (datos.telefono?.trim() && !telefono) {
-        return "Teléfono inválido.";
+        return "Revisá el correo: debe tener el formato nombre@ejemplo.com.";
     }
     if (datos.dui?.trim() && !normalizarDuiRegistro(datos.dui)) {
-        return "DUI inválido.";
+        return "Revisá el DUI: son 9 dígitos, por ejemplo 01234567-8.";
     }
     if (datos.telefonoWhatsapp?.trim() && !normalizarTelefonoRegistro(datos.telefonoWhatsapp)) {
-        return "WhatsApp inválido.";
+        return "Revisá el WhatsApp: escribí 8 dígitos, por ejemplo 7012-3456.";
     }
     if (datos.contactoEmergenciaTel?.trim() && !normalizarTelefonoRegistro(datos.contactoEmergenciaTel)) {
-        return "Teléfono de emergencia inválido.";
+        return "Revisá el teléfono de emergencia: escribí 8 dígitos.";
     }
     return null;
 }

@@ -49,6 +49,14 @@
       ]
     },
     {
+      "collectionGroup": "devoluciones",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tourId", "order": "ASCENDING" },
+        { "fieldPath": "fecha", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "registro_links",
       "queryScope": "COLLECTION",
       "fields": [

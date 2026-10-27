@@ -3,6 +3,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
+import { emailsDeInscripciones } from "../shared/emailRecipients";
 import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
 
 export const recordatoriosscheduler = onSchedule(
@@ -40,12 +41,11 @@ export const recordatoriosscheduler = onSchedule(
           field === "recordatorio7dEnviado"
             ? plantillasConfig.recordatorio7dCuerpoHtml
             : plantillasConfig.recordatorio1dCuerpoHtml;
-        for (const inscripcion of inscripciones.docs) {
-          const data = inscripcion.data();
-          const baseHtml = `<p>Recordatorio de salida para ${tour.nombre}. Punto de encuentro: ${tour.puntoEncuentro ?? "Por confirmar"}</p>`;
-          const htmlBody = [baseHtml, plantillaExtra ?? ""].filter(Boolean).join("");
+        const baseHtml = `<p>Recordatorio de salida para ${tour.nombre}. Punto de encuentro: ${tour.puntoEncuentro ?? "Por confirmar"}</p>`;
+        const htmlBody = [baseHtml, plantillaExtra ?? ""].filter(Boolean).join("");
+        for (const email of emailsDeInscripciones(inscripciones.docs.map((item) => item.data()))) {
           await sendEmail({
-            to: data.vagoEmail,
+            to: email,
             subject: `Recordatorio de tour - ${tour.nombre}`,
             htmlBody,
           });

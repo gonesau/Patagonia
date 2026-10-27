@@ -38,6 +38,15 @@ export interface TourRegistroDoc {
   fechaInicio: Date;
   cupoMaximo: number;
   cancelado: boolean;
+  precioVenta?: number;
+}
+
+export function montoAcordadoInicial(precioVenta: unknown): number {
+  const precio = Number(precioVenta);
+  if (!Number.isFinite(precio) || precio <= 0) {
+    return 0;
+  }
+  return Math.round(precio * 100) / 100;
 }
 
 export interface VagoRegistroDoc {

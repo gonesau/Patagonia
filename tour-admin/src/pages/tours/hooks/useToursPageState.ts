@@ -6,6 +6,10 @@ import { guiasService } from "@/services/guiasService";
 import { vagosService } from "@/services/vagosService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { pagosService } from "@/services/pagosService";
+import { devolucionesService } from "@/services/devolucionesService";
+import { resolverEstadoPago } from "@/domain/ledgerInscripcion";
+import type { ComprobanteAdjunto } from "@/types/comprobante.types";
+import type { Devolucion } from "@/types/devolucion.types";
 import { metodosPagoService } from "@/services/metodosPagoService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import type { TourOcurrencia, TourPlantilla } from "@/types/tour.types";
@@ -24,8 +28,22 @@ export interface CreatePagoPayload {
   metodoPagoId: string;
   metodoPagoNombre?: string;
   comprobanteUrl?: string;
+  comprobantes?: ComprobanteAdjunto[];
   registradoPor: string;
   notas?: string;
+}
+
+export interface CreateDevolucionPayload {
+  inscripcionId: string;
+  monto: number;
+  metodoPagoId: string;
+  metodoPagoNombre?: string;
+  motivo: string;
+  pagoOrigenId?: string;
+  comprobanteUrl?: string;
+  comprobantes?: ComprobanteAdjunto[];
+  registradoPor: string;
+  usuarioEmail?: string;
 }
 
 export interface CreateInscripcionConPagoPayload {
@@ -37,6 +55,7 @@ export interface CreateInscripcionConPagoPayload {
     metodoPagoId: string;
     metodoPagoNombre?: string;
     comprobanteUrl?: string;
+    comprobantes?: ComprobanteAdjunto[];
   };
 }
 
@@ -47,6 +66,7 @@ interface UseToursPageStateResult {
   vagos: Vago[];
   inscripciones: Inscripcion[];
   pagos: Pago[];
+  devoluciones: Devolucion[];
   metodosPagoCatalog: MetodoPagoCatalogo[];
   selectedTourId: string;
   errorMessage: string | null;
@@ -54,24 +74,22 @@ interface UseToursPageStateResult {
   isLoadingMoreTours: boolean;
   isSubmittingInscripcion: boolean;
   isSubmittingPago: boolean;
+  isSubmittingDevolucion: boolean;
+  isSubmittingMonto: boolean;
   setSelectedTourId: (tourId: string) => void;
   setErrorMessage: (message: string | null) => void;
   reloadTours: () => Promise<void>;
   loadMoreTours: () => Promise<void>;
   createInscripcionConPagoInicial: (payload: CreateInscripcionConPagoPayload) => Promise<boolean>;
   createPago: (payload: CreatePagoPayload) => Promise<boolean>;
+  createDevolucion: (payload: CreateDevolucionPayload) => Promise<boolean>;
+  updateMontoAcordado: (inscripcionId: string, nuevoMonto: number) => Promise<boolean>;
   cancelInscripcion: (inscripcionId: string) => Promise<boolean>;
   loadDetailData: (tourId: string) => Promise<void>;
 }
 
 function resolveEstadoPago(montoPagado: number, montoTotal: number): Inscripcion["estadoPago"] {
-  if (montoPagado <= 0) {
-    return "pendiente";
-  }
-  if (montoPagado >= montoTotal) {
-    return "completo";
-  }
-  return "parcial";
+  return resolverEstadoPago(montoPagado, montoTotal);
 }
 
 export function useToursPageState(profile: UsuarioSistema | null): UseToursPageStateResult {
@@ -81,6 +99,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
   const [vagos, setVagos] = useState<Vago[]>([]);
   const [inscripciones, setInscripciones] = useState<Inscripcion[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
+  const [devoluciones, setDevoluciones] = useState<Devolucion[]>([]);
   const [metodosPagoCatalog, setMetodosPagoCatalog] = useState<MetodoPagoCatalogo[]>([]);
   const [selectedTourId, setSelectedTourId] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -88,6 +107,8 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
   const [isLoadingMoreTours, setIsLoadingMoreTours] = useState<boolean>(false);
   const [isSubmittingInscripcion, setIsSubmittingInscripcion] = useState<boolean>(false);
   const [isSubmittingPago, setIsSubmittingPago] = useState<boolean>(false);
+  const [isSubmittingDevolucion, setIsSubmittingDevolucion] = useState<boolean>(false);
+  const [isSubmittingMonto, setIsSubmittingMonto] = useState<boolean>(false);
   const [toursCursor, setToursCursor] = useState<QueryDocumentSnapshot<DocumentData> | undefined>(undefined);
 
   const loadCatalogs = useCallback(async () => {
@@ -152,10 +173,15 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     const inscripcionesData = await inscripcionesService.listByTour(tourId, profile?.rol);
     setInscripciones(inscripcionesData);
     if (profile?.rol === "admin") {
-      const pagosData = await pagosService.listByTour(tourId);
+      const [pagosData, devolucionesData] = await Promise.all([
+        pagosService.listByTour(tourId),
+        devolucionesService.listByTour(tourId),
+      ]);
       setPagos(pagosData);
+      setDevoluciones(devolucionesData);
     } else {
       setPagos([]);
+      setDevoluciones([]);
     }
   }, [profile?.rol]);
 
@@ -241,6 +267,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
           fecha: new Date(),
           registradoPor: payload.userId,
           comprobanteUrl: payload.pagoInicial.comprobanteUrl,
+          comprobantes: payload.pagoInicial.comprobantes,
         });
       }
       await loadDetailData(selectedTourId);
@@ -291,6 +318,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
         fecha: new Date(),
         registradoPor: payload.registradoPor,
         comprobanteUrl: payload.comprobanteUrl,
+        comprobantes: payload.comprobantes,
         notas: payload.notas,
       });
       await loadDetailData(selectedTourId);
@@ -300,6 +328,68 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
       return false;
     } finally {
       setIsSubmittingPago(false);
+    }
+  };
+
+  const createDevolucion = async (payload: CreateDevolucionPayload): Promise<boolean> => {
+    if (!selectedTourId) {
+      setErrorMessage("Seleccioná un tour antes de registrar una devolución.");
+      return false;
+    }
+    if (isSubmittingDevolucion) {
+      return false;
+    }
+    const inscripcion = inscripciones.find((item) => item.id === payload.inscripcionId);
+    if (!inscripcion) {
+      setErrorMessage("No se encontró la inscripción seleccionada.");
+      return false;
+    }
+    try {
+      setIsSubmittingDevolucion(true);
+      setErrorMessage(null);
+      await devolucionesService.create({
+        inscripcionId: inscripcion.id,
+        tourId: selectedTourId,
+        vagoId: inscripcion.vagoId,
+        monto: payload.monto,
+        motivo: payload.motivo,
+        metodoPago: payload.metodoPagoNombre ?? "Sin especificar",
+        metodoPagoId: payload.metodoPagoId,
+        pagoOrigenId: payload.pagoOrigenId,
+        fecha: new Date(),
+        registradoPor: payload.registradoPor,
+        usuarioEmail: payload.usuarioEmail,
+        comprobanteUrl: payload.comprobanteUrl,
+        comprobantes: payload.comprobantes,
+      });
+      await loadDetailData(selectedTourId);
+      return true;
+    } catch (error) {
+      setErrorMessage(toServiceErrorMessage(error));
+      return false;
+    } finally {
+      setIsSubmittingDevolucion(false);
+    }
+  };
+
+  const updateMontoAcordado = async (inscripcionId: string, nuevoMonto: number): Promise<boolean> => {
+    if (!selectedTourId || !profile || isSubmittingMonto) {
+      return false;
+    }
+    try {
+      setIsSubmittingMonto(true);
+      setErrorMessage(null);
+      await inscripcionesService.updateMontoAcordado(selectedTourId, inscripcionId, nuevoMonto, {
+        usuarioId: profile.id,
+        usuarioEmail: profile.email,
+      });
+      await loadDetailData(selectedTourId);
+      return true;
+    } catch (error) {
+      setErrorMessage(toServiceErrorMessage(error));
+      return false;
+    } finally {
+      setIsSubmittingMonto(false);
     }
   };
 
@@ -323,6 +413,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     vagos,
     inscripciones,
     pagos,
+    devoluciones,
     metodosPagoCatalog,
     selectedTourId,
     errorMessage,
@@ -330,12 +421,16 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     isLoadingMoreTours,
     isSubmittingInscripcion,
     isSubmittingPago,
+    isSubmittingDevolucion,
+    isSubmittingMonto,
     setSelectedTourId,
     setErrorMessage,
     reloadTours,
     loadMoreTours,
     createInscripcionConPagoInicial,
     createPago,
+    createDevolucion,
+    updateMontoAcordado,
     cancelInscripcion,
     loadDetailData,
   };

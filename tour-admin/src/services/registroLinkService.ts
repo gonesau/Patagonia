@@ -65,15 +65,38 @@ function detalleCallable(error: FirebaseError): { codigo?: string; previewNombre
   };
 }
 
+const MENSAJE_GENERICO = "No fue posible completar el registro. Revisá tu conexión e intentá de nuevo.";
+
+const CODIGOS_CON_MENSAJE_DE_NEGOCIO = new Set([
+  "functions/invalid-argument",
+  "functions/failed-precondition",
+  "functions/not-found",
+  "functions/already-exists",
+  "functions/resource-exhausted",
+  "functions/permission-denied",
+  "functions/unauthenticated",
+]);
+
+function mensajeVisible(error: FirebaseError, codigoNegocio?: string): string {
+  if (codigoNegocio || CODIGOS_CON_MENSAJE_DE_NEGOCIO.has(error.code)) {
+    return error.message || MENSAJE_GENERICO;
+  }
+  return MENSAJE_GENERICO;
+}
+
 function aRegistroError(error: unknown): never {
   if (error instanceof RegistroLinkError) {
     throw error;
   }
   if (error instanceof FirebaseError) {
     const detalle = detalleCallable(error);
-    throw new RegistroLinkError(error.message || "No fue posible completar el registro.", detalle.codigo, detalle.previewNombre);
+    if (!detalle.codigo && !CODIGOS_CON_MENSAJE_DE_NEGOCIO.has(error.code)) {
+      console.error("[registroLinkService] Error técnico", error);
+    }
+    throw new RegistroLinkError(mensajeVisible(error, detalle.codigo), detalle.codigo, detalle.previewNombre);
   }
-  throw new RegistroLinkError("No fue posible completar el registro.");
+  console.error("[registroLinkService] Error inesperado", error);
+  throw new RegistroLinkError(MENSAJE_GENERICO);
 }
 
 export function urlRegistroPublico(token: string): string {

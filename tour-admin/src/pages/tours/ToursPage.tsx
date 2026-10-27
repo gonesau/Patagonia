@@ -31,11 +31,17 @@ import { TourOperacionesPanel } from "./components/TourOperacionesPanel";
 import { InscribirVagoModal, type InscripcionPanelSubmitPayload } from "./components/InscribirVagoModal";
 import { LinkRegistroPanel } from "./components/LinkRegistroPanel";
 import { VagosInscritosPanel } from "./components/VagosInscritosPanel";
+import { EditarMontoAcordadoModal } from "./components/EditarMontoAcordadoModal";
 import { HistorialPagosPanel } from "./components/HistorialPagosPanel";
 import {
   RegistrarPagoModal,
   type RegistrarPagoModalSubmitPayload,
 } from "./components/RegistrarPagoModal";
+import {
+  RegistrarDevolucionModal,
+  type RegistrarDevolucionModalSubmitPayload,
+} from "./components/RegistrarDevolucionModal";
+import type { ComprobanteAdjunto } from "@/types/comprobante.types";
 import { useToursPageState } from "./hooks/useToursPageState";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import { buildTourVagosReport } from "@/utils/tourReportBuilder";
@@ -89,6 +95,7 @@ export function ToursPage() {
     guias,
     inscripciones,
     pagos,
+    devoluciones,
     metodosPagoCatalog,
     selectedTourId,
     errorMessage,
@@ -96,12 +103,16 @@ export function ToursPage() {
     isLoadingMoreTours,
     isSubmittingInscripcion,
     isSubmittingPago,
+    isSubmittingDevolucion,
+    isSubmittingMonto,
     setSelectedTourId,
     setErrorMessage,
     reloadTours,
     loadMoreTours,
     createInscripcionConPagoInicial,
     createPago,
+    createDevolucion,
+    updateMontoAcordado,
     cancelInscripcion,
     loadDetailData,
   } = useToursPageState(profile);
@@ -132,6 +143,8 @@ export function ToursPage() {
   const [transporteDisponibles, setTransporteDisponibles] = useState<Transporte[]>([]);
   const [capacidadAdvertencia, setCapacidadAdvertencia] = useState<string | null>(null);
   const [pagoInscripcionTarget, setPagoInscripcionTarget] = useState<Inscripcion | null>(null);
+  const [devolucionInscripcionTarget, setDevolucionInscripcionTarget] = useState<Inscripcion | null>(null);
+  const [montoInscripcionTarget, setMontoInscripcionTarget] = useState<Inscripcion | null>(null);
 
   const form = useForm<TourFormValues>({
     resolver: zodResolver(tourFormSchema),
@@ -393,24 +406,37 @@ export function ToursPage() {
   const inscripcionesActivas = inscripciones.filter((i) => i.estado !== "cancelado").length;
   const cuposDisponibles = selectedTour ? Math.max(0, selectedTour.cupoMaximo - inscripcionesActivas) : 0;
 
-  const uploadComprobanteIfNeeded = async (
-    comprobante: File | null,
-  ): Promise<string | undefined> => {
-    if (!comprobante || !selectedTourId) {
-      return undefined;
+  const uploadComprobantesIfNeeded = async (
+    files: File[],
+    filePrefix = "",
+  ): Promise<ComprobanteAdjunto[]> => {
+    if (files.length === 0 || !selectedTourId) {
+      return [];
     }
-    const safeFileName = comprobante.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-    const path = `comprobantes/${selectedTourId}/${Date.now()}_${safeFileName}`;
-    return uploadAdminFile(path, comprobante);
+    const subidoPor = profile?.id ?? "sistema";
+    return Promise.all(
+      files.map(async (file, index) => {
+        const safeFileName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const path = `comprobantes/${selectedTourId}/${filePrefix}${Date.now()}_${index}_${safeFileName}`;
+        const url = await uploadAdminFile(path, file);
+        return {
+          url,
+          nombreArchivo: file.name,
+          contentType: file.type || "application/octet-stream",
+          subidoEn: new Date(),
+          subidoPor,
+        };
+      }),
+    );
   };
 
   const handleInscribirVago = async (
     payload: InscripcionPanelSubmitPayload,
   ): Promise<boolean> => {
     try {
-      let comprobanteUrl: string | undefined;
+      let comprobantes: ComprobanteAdjunto[] = [];
       if (payload.pagoInicial?.comprobante) {
-        comprobanteUrl = await uploadComprobanteIfNeeded(payload.pagoInicial.comprobante);
+        comprobantes = await uploadComprobantesIfNeeded([payload.pagoInicial.comprobante]);
       }
       const success = await createInscripcionConPagoInicial({
         vago: payload.vago,
@@ -421,7 +447,8 @@ export function ToursPage() {
               monto: payload.pagoInicial.monto,
               metodoPagoId: payload.pagoInicial.metodoPagoId,
               metodoPagoNombre: payload.pagoInicial.metodoPagoNombre,
-              comprobanteUrl,
+              comprobanteUrl: comprobantes[0]?.url,
+              comprobantes,
             }
           : undefined,
       });
@@ -439,13 +466,14 @@ export function ToursPage() {
     payload: RegistrarPagoModalSubmitPayload,
   ): Promise<boolean> => {
     try {
-      const comprobanteUrl = await uploadComprobanteIfNeeded(payload.comprobante);
+      const comprobantes = await uploadComprobantesIfNeeded(payload.comprobantes);
       const success = await createPago({
         inscripcionId: payload.inscripcionId,
         monto: payload.monto,
         metodoPagoId: payload.metodoPagoId,
         metodoPagoNombre: payload.metodoPagoNombre,
-        comprobanteUrl,
+        comprobanteUrl: comprobantes[0]?.url,
+        comprobantes,
         registradoPor: profile?.id ?? "sistema",
         notas: payload.notas,
       });
@@ -457,6 +485,41 @@ export function ToursPage() {
       setErrorMessage(toServiceErrorMessage(error));
       return false;
     }
+  };
+
+  const handleRegistrarDevolucionModalSubmit = async (
+    payload: RegistrarDevolucionModalSubmitPayload,
+  ): Promise<boolean> => {
+    try {
+      const comprobantes = await uploadComprobantesIfNeeded(payload.comprobantes, "dev_");
+      const success = await createDevolucion({
+        inscripcionId: payload.inscripcionId,
+        monto: payload.monto,
+        metodoPagoId: payload.metodoPagoId,
+        metodoPagoNombre: payload.metodoPagoNombre,
+        motivo: payload.motivo,
+        pagoOrigenId: payload.pagoOrigenId,
+        comprobanteUrl: comprobantes[0]?.url,
+        comprobantes,
+        registradoPor: profile?.id ?? "sistema",
+        usuarioEmail: profile?.email,
+      });
+      if (success) {
+        setSuccessMessage("Devolución registrada exitosamente.");
+      }
+      return success;
+    } catch (error) {
+      setErrorMessage(toServiceErrorMessage(error));
+      return false;
+    }
+  };
+
+  const handleEditarMontoSubmit = async (inscripcionId: string, nuevoMonto: number): Promise<boolean> => {
+    const success = await updateMontoAcordado(inscripcionId, nuevoMonto);
+    if (success) {
+      setSuccessMessage("Monto acordado actualizado.");
+    }
+    return success;
   };
 
   const handleExportVagosPdf = async () => {
@@ -620,6 +683,8 @@ export function ToursPage() {
             canViewFinancial={canViewFinancial}
             isExportingPdf={isExportingPdf}
             onRegistrarPago={(inscripcion) => setPagoInscripcionTarget(inscripcion)}
+            onRegistrarDevolucion={(inscripcion) => setDevolucionInscripcionTarget(inscripcion)}
+            onEditarMonto={(inscripcion) => setMontoInscripcionTarget(inscripcion)}
             onDesinscribir={async (inscripcionId) => { await cancelInscripcion(inscripcionId); }}
             onExportarPdf={handleExportVagosPdf}
             onReloadTour={async () => {
@@ -633,6 +698,7 @@ export function ToursPage() {
             {canViewFinancial ? (
               <HistorialPagosPanel
                 pagos={pagos}
+                devoluciones={devoluciones}
                 inscripciones={inscripciones}
               />
             ) : null}
@@ -825,6 +891,23 @@ export function ToursPage() {
         onClose={() => setPagoInscripcionTarget(null)}
         onSubmit={handleRegistrarPagoModalSubmit}
         paymentMethods={metodosPagoCatalog}
+      />
+      <RegistrarDevolucionModal
+        inscripcion={devolucionInscripcionTarget}
+        isOpen={Boolean(devolucionInscripcionTarget)}
+        isSubmitting={isSubmittingDevolucion}
+        onClose={() => setDevolucionInscripcionTarget(null)}
+        onSubmit={handleRegistrarDevolucionModalSubmit}
+        pagos={pagos}
+        paymentMethods={metodosPagoCatalog}
+      />
+      <EditarMontoAcordadoModal
+        inscripcion={montoInscripcionTarget}
+        isOpen={Boolean(montoInscripcionTarget)}
+        isSubmitting={isSubmittingMonto}
+        onClose={() => setMontoInscripcionTarget(null)}
+        onSubmit={handleEditarMontoSubmit}
+        precioSugerido={selectedTour?.precioVenta}
       />
       <Modal isOpen={Boolean(tourDetail)} onClose={() => setTourDetail(null)} size="md" title="Detalles del tour">
         {tourDetail ? (

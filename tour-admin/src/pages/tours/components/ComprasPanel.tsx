@@ -1,9 +1,13 @@
 import { useMemo, useState } from "react";
+import { AlertMessage } from "@/components/ui/AlertMessage";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Input } from "@/components/ui/Input";
+import { Select } from "@/components/ui/Select";
 import { Table, type TableRow } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
+import { Textarea } from "@/components/ui/Textarea";
 import type { Compra } from "@/types/compra.types";
 import type { CategoriaCompra } from "@/types/categoriaCompra.types";
 
@@ -21,7 +25,7 @@ interface ComprasPanelProps {
   isReadOnly?: boolean;
   onCreate: (payload: Omit<Compra, "id" | "creadoEn" | "actualizadoEn">) => Promise<void>;
   onUpdate: (compraId: string, payload: Partial<Omit<Compra, "id" | "creadoEn" | "actualizadoEn">>) => Promise<void>;
-  onDelete: (compraId: string) => Promise<void>;
+  onDelete: (compra: Compra) => Promise<void>;
 }
 
 interface CompraFormState {
@@ -44,6 +48,16 @@ function formatDate(value: Date): string {
   return new Date(value).toLocaleDateString("es-SV");
 }
 
+function toFormState(compra: Compra): CompraFormState {
+  return {
+    nombre: compra.nombre,
+    descripcion: compra.descripcion,
+    categoriaId: compra.categoriaId,
+    monto: compra.monto,
+    asociarAlTour: Boolean(compra.tourId),
+  };
+}
+
 export function ComprasPanel({
   associationTourId,
   comprasTour,
@@ -61,38 +75,38 @@ export function ComprasPanel({
   const [formState, setFormState] = useState<CompraFormState>(defaultFormState);
   const [editingCompraId, setEditingCompraId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [compraToDelete, setCompraToDelete] = useState<Compra | null>(null);
 
   const selectedCategoria = categorias.find((item) => item.id === formState.categoriaId);
   const isEditMode = Boolean(editingCompraId);
   const showFormCard = !isReadOnly && (showCreateForm || isEditMode);
   const tablesColSpan = showFormCard ? "xl:col-span-2" : "xl:col-span-3";
 
+  const startEditing = (compra: Compra) => {
+    setEditingCompraId(compra.id);
+    setFormState(toFormState(compra));
+    setFormError(null);
+  };
+
+  const renderActions = (compra: Compra) => (
+    <TableActions
+      key={`${compra.id}-actions`}
+      onDelete={() => setCompraToDelete(compra)}
+      onEdit={() => startEditing(compra)}
+    />
+  );
+
   const comprasTourRows: TableRow[] = comprasTour.map((item) => ({
     key: item.id,
     cells: isReadOnly
       ? [item.nombre, item.categoriaNombreSnapshot, `$${item.monto.toFixed(2)}`, formatDate(item.fecha)]
-      : [
-          item.nombre,
-          item.categoriaNombreSnapshot,
-          `$${item.monto.toFixed(2)}`,
-          formatDate(item.fecha),
-          <TableActions
-            key={`${item.id}-actions`}
-            onEdit={() => {
-              setEditingCompraId(item.id);
-              setFormState({
-                nombre: item.nombre,
-                descripcion: item.descripcion,
-                categoriaId: item.categoriaId,
-                monto: item.monto,
-                asociarAlTour: Boolean(item.tourId),
-              });
-              setFormError(null);
-            }}
-            onDelete={() => void onDelete(item.id)}
-          />,
-        ],
+      : [item.nombre, item.categoriaNombreSnapshot, `$${item.monto.toFixed(2)}`, formatDate(item.fecha), renderActions(item)],
   }));
+
+  const comprasGeneralesRows: TableRow[] = comprasGenerales.map((item) => {
+    const baseCells = [item.nombre, item.categoriaNombreSnapshot, item.descripcion, `$${item.monto.toFixed(2)}`, formatDate(item.fecha)];
+    return { key: item.id, cells: isReadOnly ? baseCells : [...baseCells, renderActions(item)] };
+  });
 
   const resumenPorCategoria = useMemo(() => {
     const map = new Map<string, { count: number; subtotal: number }>();
@@ -104,11 +118,6 @@ export function ComprasPanel({
     return Array.from(map.entries()).map(([categoria, data]) => ({ categoria, ...data }));
   }, [comprasTour]);
 
-  const comprasGeneralesRows: TableRow[] = comprasGenerales.map((item) => ({
-    key: item.id,
-    cells: [item.nombre, item.categoriaNombreSnapshot, item.descripcion, `$${item.monto.toFixed(2)}`, formatDate(item.fecha)],
-  }));
-
   const hasActiveCategories = categorias.length > 0;
 
   const handleFormReset = () => {
@@ -117,18 +126,29 @@ export function ComprasPanel({
     setFormError(null);
   };
 
+  const handleConfirmDelete = async () => {
+    if (!compraToDelete) {
+      return;
+    }
+    await onDelete(compraToDelete);
+    if (editingCompraId === compraToDelete.id) {
+      handleFormReset();
+    }
+    setCompraToDelete(null);
+  };
+
   const handleSubmit = async () => {
     if (!formState.nombre.trim() || !formState.categoriaId || formState.monto <= 0) {
-      setFormError("Completa nombre, categoría y monto válido.");
+      setFormError("Completa el nombre, la categoría y un monto mayor a $0.00.");
       return;
     }
     if (!selectedCategoria) {
-      setFormError("Selecciona una categoría válida.");
+      setFormError("Selecciona una categoría de la lista.");
       return;
     }
 
     if (formState.asociarAlTour && !associationTourId) {
-      setFormError("Selecciona un tour arriba para asociar la compra.");
+      setFormError("Selecciona un tour arriba para asociar la compra, o desmarca la opción.");
       return;
     }
 
@@ -151,115 +171,116 @@ export function ComprasPanel({
     handleFormReset();
   };
 
+  const isFormDisabled = isSubmitting || !hasActiveCategories;
+
   return (
     <>
-      {!isReadOnly && showFormCard ? (
-      <Card>
-        <h3 className="mb-2 font-heading text-lg">Registrar o editar compra</h3>
-        {!hasActiveCategories ? (
-          <p className="rounded-md bg-warning/10 p-3 text-sm text-textDark">
-            No hay categorías activas. Crea categorías en Administración para registrar compras.
-          </p>
-        ) : null}
-        <div className="grid gap-2">
-          <Input
-            label="Nombre de la compra"
-            value={formState.nombre}
-            disabled={isSubmitting || !hasActiveCategories}
-            onChange={(event) => setFormState((current) => ({ ...current, nombre: event.target.value }))}
-          />
-          <label className="flex flex-col gap-1 text-sm">
-            <span>Categoría</span>
-            <select
-              className="rounded-md border border-border px-3 py-2"
-              value={formState.categoriaId}
-              disabled={isSubmitting || !hasActiveCategories}
-              onChange={(event) => setFormState((current) => ({ ...current, categoriaId: event.target.value }))}
-            >
-              <option value="">Selecciona categoría</option>
-              {categorias.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.nombre}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex flex-col gap-1 text-sm text-textDark">
-            <span>Descripción</span>
-            <textarea
-              className="rounded-md border border-border bg-white px-3 py-2 outline-none ring-primary focus:ring-2"
-              value={formState.descripcion}
-              disabled={isSubmitting || !hasActiveCategories}
-              onChange={(event) => setFormState((current) => ({ ...current, descripcion: event.target.value }))}
+      {showFormCard ? (
+        <Card>
+          <h3 className="mb-2 font-heading text-lg">{isEditMode ? "Editar compra" : "Registrar compra"}</h3>
+          {!hasActiveCategories ? (
+            <AlertMessage
+              className="mb-3"
+              message="No hay categorías activas. Crea categorías en Administración para registrar compras."
+              type="warning"
             />
-          </label>
-          <Input
-            label="Monto"
-            type="number"
-            min={0}
-            value={formState.monto}
-            disabled={isSubmitting || !hasActiveCategories}
-            onChange={(event) => setFormState((current) => ({ ...current, monto: Number(event.target.value) }))}
-          />
-          <label className="flex items-center gap-2 text-sm text-textDark">
-            <input
-              type="checkbox"
-              checked={formState.asociarAlTour}
-              disabled={isSubmitting || !hasActiveCategories || !associationTourId}
-              onChange={(event) => setFormState((current) => ({ ...current, asociarAlTour: event.target.checked }))}
-            />
-            Asociar esta compra al tour seleccionado
-          </label>
-          {!associationTourId ? (
-            <p className="text-xs text-neutral">Elige un tour en el selector superior para poder asociar compras a una ocurrencia.</p>
           ) : null}
-          {formError ? <p className="text-sm text-danger">{formError}</p> : null}
-          <div className="flex flex-wrap gap-2">
-            <Button className="min-w-0 flex-1 sm:min-w-[140px]" onClick={() => void handleSubmit()} disabled={isSubmitting || !hasActiveCategories}>
-              {isSubmitting ? "Guardando..." : isEditMode ? "Actualizar compra" : "Guardar compra"}
-            </Button>
-            {isEditMode ? (
-              <Button variant="ghost" className="min-w-0 flex-1 sm:min-w-[140px]" onClick={handleFormReset} disabled={isSubmitting}>
-                Cancelar edición
-              </Button>
-            ) : (
+          <div className="grid gap-3">
+            <Input
+              disabled={isFormDisabled}
+              isRequired
+              label="Nombre de la compra"
+              onChange={(event) => setFormState((current) => ({ ...current, nombre: event.target.value }))}
+              value={formState.nombre}
+            />
+            <Select
+              disabled={isFormDisabled}
+              isRequired
+              label="Categoría"
+              onChange={(event) => setFormState((current) => ({ ...current, categoriaId: event.target.value }))}
+              options={categorias.map((item) => ({ value: item.id, label: item.nombre }))}
+              placeholderOption="Selecciona una categoría"
+              value={formState.categoriaId}
+            />
+            <Textarea
+              disabled={isFormDisabled}
+              label="Descripción"
+              onChange={(event) => setFormState((current) => ({ ...current, descripcion: event.target.value }))}
+              value={formState.descripcion}
+            />
+            <Input
+              disabled={isFormDisabled}
+              hint="Monto en dólares, por ejemplo 25.50"
+              inputMode="decimal"
+              isRequired
+              label="Monto"
+              min={0}
+              onChange={(event) => setFormState((current) => ({ ...current, monto: Number(event.target.value) }))}
+              step="0.01"
+              type="number"
+              value={formState.monto}
+            />
+            <label className="flex min-h-11 items-center gap-2 text-sm text-content">
+              <input
+                checked={formState.asociarAlTour}
+                className="h-4 w-4 accent-accent"
+                disabled={isFormDisabled || !associationTourId}
+                onChange={(event) => setFormState((current) => ({ ...current, asociarAlTour: event.target.checked }))}
+                type="checkbox"
+              />
+              Asociar esta compra al tour seleccionado
+            </label>
+            {!associationTourId ? (
+              <p className="text-xs text-content-secondary">
+                Elige un tour en el selector superior para poder asociar compras a una ocurrencia.
+              </p>
+            ) : null}
+            {formError ? <AlertMessage message={formError} type="error" /> : null}
+            <div className="flex flex-wrap gap-2">
               <Button
-                variant="ghost"
                 className="min-w-0 flex-1 sm:min-w-[140px]"
+                disabled={!hasActiveCategories}
+                isLoading={isSubmitting}
+                loadingLabel="Guardando..."
+                onClick={() => void handleSubmit()}
                 type="button"
+              >
+                {isEditMode ? "Guardar cambios" : "Guardar compra"}
+              </Button>
+              <Button
+                className="min-w-0 flex-1 sm:min-w-[140px]"
+                disabled={isSubmitting}
                 onClick={() => {
                   handleFormReset();
-                  onCancelRegister();
+                  if (!isEditMode) {
+                    onCancelRegister();
+                  }
                 }}
-                disabled={isSubmitting}
+                type="button"
+                variant="secondary"
               >
-                Cerrar
+                {isEditMode ? "Cancelar edición" : "Cerrar"}
               </Button>
-            )}
+            </div>
           </div>
-        </div>
-      </Card>
+        </Card>
       ) : null}
       {isReadOnly ? (
         <Card>
           <h3 className="mb-2 font-heading text-lg">Compras del tour</h3>
-          <p className="text-sm text-neutral">Solo lectura: no puedes registrar compras con tu rol.</p>
+          <p className="text-sm text-content-secondary">Solo lectura: no puedes registrar compras con tu rol.</p>
         </Card>
       ) : null}
       <div className={tablesColSpan}>
         <Card>
           <h4 className="mb-3 font-heading text-base">Compras asociadas al tour</h4>
           <Table
-            headers={
-              isReadOnly
-                ? ["Nombre", "Categoría", "Monto", "Fecha"]
-                : ["Nombre", "Categoría", "Monto", "Fecha", "Acciones"]
-            }
-            rows={comprasTourRows}
             emptyMessage="Aún no hay compras asociadas al tour."
+            headers={isReadOnly ? ["Nombre", "Categoría", "Monto", "Fecha"] : ["Nombre", "Categoría", "Monto", "Fecha", "Acciones"]}
+            rows={comprasTourRows}
           />
           {resumenPorCategoria.length > 0 ? (
-            <div className="mt-4 rounded-md bg-primary/5 p-3 text-sm">
+            <div className="mt-4 rounded-md bg-accent/5 p-3 text-sm">
               <p className="mb-2 font-semibold">Resumen por categoría</p>
               <ul className="space-y-1">
                 {resumenPorCategoria.map((row) => (
@@ -275,12 +296,31 @@ export function ComprasPanel({
           ) : null}
           <h4 className="mb-3 mt-6 font-heading text-base">Compras generales (no asociadas a tour)</h4>
           <Table
-            headers={["Nombre", "Categoría", "Descripción", "Monto", "Fecha"]}
-            rows={comprasGeneralesRows}
             emptyMessage="No hay compras generales registradas."
+            headers={
+              isReadOnly
+                ? ["Nombre", "Categoría", "Descripción", "Monto", "Fecha"]
+                : ["Nombre", "Categoría", "Descripción", "Monto", "Fecha", "Acciones"]
+            }
+            rows={comprasGeneralesRows}
           />
         </Card>
       </div>
+      <ConfirmDialog
+        confirmLabel="Eliminar compra"
+        confirmingLabel="Eliminando..."
+        isConfirming={isSubmitting}
+        isDestructive
+        isOpen={compraToDelete !== null}
+        message={
+          compraToDelete
+            ? `Se eliminará "${compraToDelete.nombre}" por $${compraToDelete.monto.toFixed(2)}. Esta acción no se puede deshacer.`
+            : ""
+        }
+        onCancel={() => setCompraToDelete(null)}
+        onConfirm={() => void handleConfirmDelete()}
+        title="¿Eliminar esta compra?"
+      />
     </>
   );
 }

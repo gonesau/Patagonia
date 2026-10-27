@@ -13,7 +13,13 @@ const duiSchema = z
   .string()
   .refine((value) => normalizeDui(value).length === 9, "DUI inválido");
 
-export const CONTACTO_MINIMO_MESSAGE = "Indicá al menos un email o un teléfono.";
+export const TELEFONO_REQUERIDO_MESSAGE = "El teléfono es obligatorio para poder contactar al vago.";
+
+const requiredContactPhoneSchema = z
+  .string({ error: TELEFONO_REQUERIDO_MESSAGE })
+  .trim()
+  .min(1, TELEFONO_REQUERIDO_MESSAGE)
+  .refine((value) => isPhoneValue(value), "Teléfono inválido");
 
 function isPhoneValue(value: string | undefined): boolean {
   if (!value || value.trim().length === 0) {
@@ -40,36 +46,24 @@ const optionalEmailSchema = z
   .optional()
   .refine((value) => !value || value.trim().length === 0 || z.string().email().safeParse(value).success, "Correo inválido");
 
-export const vagoFormSchema = z
-  .object({
-    nombre: z.string().min(1, "Nombre requerido"),
-    apellido: z.string().min(1, "Apellido requerido"),
-    email: optionalEmailSchema,
-    telefono: optionalPhoneSchema,
-    telefonoWhatsapp: optionalPhoneSchema,
-    dui: optionalDuiSchema,
-    genero: z.string().optional(),
-    fechaNacimiento: z.string().optional(),
-    contactoEmergenciaNombre: z.string().optional(),
-    contactoEmergenciaRelacionId: z.string().optional(),
-    contactoEmergenciaRelacion: z.string().optional(),
-    contactoEmergenciaTel: optionalPhoneSchema,
-    nivelExperienciaId: z.string().optional(),
-    nivelExperiencia: z.string().optional(),
-    restriccionesMedicas: z.string().optional(),
-    notasInternas: z.string().optional(),
-  })
-  .superRefine((values, ctx) => {
-    const hasEmail = Boolean(values.email?.trim());
-    const hasTelefono = Boolean(values.telefono?.trim());
-    if (!hasEmail && !hasTelefono) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["root"],
-        message: CONTACTO_MINIMO_MESSAGE,
-      });
-    }
-  });
+export const vagoFormSchema = z.object({
+  nombre: z.string().min(1, "Nombre requerido"),
+  apellido: z.string().min(1, "Apellido requerido"),
+  email: optionalEmailSchema,
+  telefono: requiredContactPhoneSchema,
+  telefonoWhatsapp: optionalPhoneSchema,
+  dui: optionalDuiSchema,
+  genero: z.string().optional(),
+  fechaNacimiento: z.string().optional(),
+  contactoEmergenciaNombre: z.string().optional(),
+  contactoEmergenciaRelacionId: z.string().optional(),
+  contactoEmergenciaRelacion: z.string().optional(),
+  contactoEmergenciaTel: optionalPhoneSchema,
+  nivelExperienciaId: z.string().optional(),
+  nivelExperiencia: z.string().optional(),
+  restriccionesMedicas: z.string().optional(),
+  notasInternas: z.string().optional(),
+});
 
 export type VagoFormValues = z.infer<typeof vagoFormSchema>;
 

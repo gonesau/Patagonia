@@ -1,0 +1,17 @@
+{
+  "name": "informe-reto-ventas",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Generadores del informe Reto Ventas — RutaOps × SoyVago",
+  "scripts": {
+    "dashboard": "node generarDashboard.mjs",
+    "informe": "node generarInforme.mjs",
+    "anexos": "node generarAnexos.mjs",
+    "build": "node generarDashboard.mjs && node generarInforme.mjs && node generarAnexos.mjs"
+  },
+  "dependencies": {
+    "docx": "^9.5.1",
+    "exceljs": "^4.4.0"
+  }
+}

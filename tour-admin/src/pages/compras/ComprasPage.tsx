@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ShoppingCart } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { AlertMessage } from "@/components/ui/AlertMessage";
 import { Button } from "@/components/ui/Button";
+import { Spinner } from "@/components/ui/Spinner";
 import { Card } from "@/components/ui/Card";
+import { Select } from "@/components/ui/Select";
+import { useAuth } from "@/hooks/useAuth";
 import { ComprasCharts } from "@/pages/compras/components/ComprasCharts";
 import { ComprasPanel } from "@/pages/tours/components/ComprasPanel";
 import { KpiCard } from "@/pages/dashboard/components/KpiCard";
@@ -25,6 +29,7 @@ function endOfCurrentMonth(): Date {
 }
 
 export function ComprasPage() {
+  const { profile } = useAuth();
   const [tours, setTours] = useState<TourOcurrencia[]>([]);
   const [selectedTourId, setSelectedTourId] = useState<string>("");
   const [categorias, setCategorias] = useState<CategoriaCompra[]>([]);
@@ -129,14 +134,14 @@ export function ComprasPage() {
     }
   };
 
-  const deleteCompra = async (compraId: string) => {
-    if (isSubmitting) {
+  const deleteCompra = async (compra: Compra) => {
+    if (isSubmitting || !profile) {
       return;
     }
     try {
       setIsSubmitting(true);
       setErrorMessage(null);
-      await comprasService.remove(compraId);
+      await comprasService.remove(compra, { usuarioId: profile.id, usuarioEmail: profile.email });
       await reloadLists();
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
@@ -163,9 +168,9 @@ export function ComprasPage() {
           </Button>
         }
       />
-      {errorMessage ? <p className="mb-4 rounded-md bg-danger/10 p-3 text-sm text-danger">{errorMessage}</p> : null}
+      {errorMessage ? <AlertMessage className="mb-4" message={errorMessage} type="error" /> : null}
       {isLoading ? (
-        <p className="mb-4 text-sm text-neutral">Cargando compras...</p>
+        <Spinner className="mb-4" label="Cargando compras..." />
       ) : (
         <>
           <div className="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -194,26 +199,23 @@ export function ComprasPage() {
         </>
       )}
       <Card className="mb-4">
-        <h2 className="mb-2 font-heading text-lg text-textDark">Tour de contexto</h2>
-        <p className="mb-3 text-sm text-neutral">
+        <h2 className="mb-2 font-heading text-lg text-content">Tour de contexto</h2>
+        <p className="mb-3 text-sm text-content-secondary">
           Opcional: al elegir un tour verás sus compras asociadas y podrás marcar nuevas compras para ese tour. Las compras
           generales no requieren tour.
         </p>
-        <label className="flex max-w-xl flex-col gap-1 text-sm">
-          <span>Tour</span>
-          <select
-            className="rounded-md border border-border px-3 py-2"
-            value={selectedTourId}
+        <div className="max-w-xl">
+          <Select
+            label="Tour"
             onChange={(e) => setSelectedTourId(e.target.value)}
-          >
-            <option value="">Ninguno (solo compras generales en el formulario)</option>
-            {tours.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.nombre} — {new Date(t.fechaInicio).toLocaleDateString("es-SV")} ({t.estado})
-              </option>
-            ))}
-          </select>
-        </label>
+            options={tours.map((t) => ({
+              value: t.id,
+              label: `${t.nombre} — ${new Date(t.fechaInicio).toLocaleDateString("es-SV")} (${t.estado})`,
+            }))}
+            placeholderOption="Ninguno (solo compras generales en el formulario)"
+            value={selectedTourId}
+          />
+        </div>
       </Card>
       <div className="grid gap-4 xl:grid-cols-3 [&>*]:min-w-0">
         <ComprasPanel

@@ -1,6 +1,8 @@
 import { guiasService } from "@/services/guiasService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { pagosService } from "@/services/pagosService";
+import { devolucionesService } from "@/services/devolucionesService";
+import { calcularNetoCaja, resolverEstadoPago } from "@/domain/ledgerInscripcion";
 import { toursService } from "@/services/toursService";
 import { transporteService } from "@/services/transporteService";
 import { formatPhone } from "@/utils/inputMasks";
@@ -25,13 +27,19 @@ function formatCurrencyUsd(value: number): string {
   return currencyUsd.format(value);
 }
 
+function formatContact(email?: string, telefono?: string): string {
+  const parts = [email?.trim(), telefono?.trim() ? formatPhone(telefono) : undefined].filter(Boolean);
+  return parts.length > 0 ? parts.join(" / ") : "—";
+}
+
 export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdfData> {
-  const [tours, allGuides, allTransports, inscripciones, pagos] = await Promise.all([
+  const [tours, allGuides, allTransports, inscripciones, pagos, devoluciones] = await Promise.all([
     toursService.list(),
     guiasService.list(),
     transporteService.list(),
     inscripcionesService.listByTour(tourId),
     pagosService.listByTour(tourId),
+    devolucionesService.listByTour(tourId),
   ]);
 
   const selectedTour = tours.find((tour) => tour.id === tourId);
@@ -58,6 +66,13 @@ export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdf
     accumulator[payment.inscripcionId].push(payment);
     return accumulator;
   }, {});
+  const refundsByInscription = devoluciones.reduce<Record<string, typeof devoluciones>>((accumulator, refund) => {
+    if (!accumulator[refund.inscripcionId]) {
+      accumulator[refund.inscripcionId] = [];
+    }
+    accumulator[refund.inscripcionId].push(refund);
+    return accumulator;
+  }, {});
 
   let pagadoCompleto = 0;
   let parcial = 0;
@@ -71,12 +86,18 @@ export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdf
       const inscriptionPayments = (paymentsByInscription[inscripcion.id] ?? []).sort(
         (first, second) => new Date(first.fecha).getTime() - new Date(second.fecha).getTime(),
       );
-      const saldo = Math.max(inscripcion.montoTotal - inscripcion.montoPagado, 0);
-      recaudado += inscripcion.montoPagado;
+      const inscriptionRefunds = refundsByInscription[inscripcion.id] ?? [];
+      const netoCobrado = calcularNetoCaja(
+        inscriptionPayments.reduce((total, payment) => total + payment.monto, 0),
+        inscriptionRefunds.reduce((total, refund) => total + refund.monto, 0),
+      );
+      const estadoPago = resolverEstadoPago(netoCobrado, inscripcion.montoTotal);
+      const saldo = Math.max(inscripcion.montoTotal - netoCobrado, 0);
+      recaudado += netoCobrado;
       pendiente += saldo;
-      if (inscripcion.estadoPago === "completo") {
+      if (estadoPago === "completo") {
         pagadoCompleto += 1;
-      } else if (inscripcion.estadoPago === "parcial") {
+      } else if (estadoPago === "parcial") {
         parcial += 1;
       } else {
         sinPagar += 1;
@@ -85,8 +106,8 @@ export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdf
 
       return {
         fullName: saldo > 0.01 ? `* ${inscripcion.vagoNombre}` : inscripcion.vagoNombre,
-        contact: `${inscripcion.vagoEmail} / ${formatPhone(inscripcion.vagoTelefono)}`,
-        advance: formatCurrencyUsd(inscripcion.montoPagado),
+        contact: formatContact(inscripcion.vagoEmail, inscripcion.vagoTelefono),
+        advance: formatCurrencyUsd(netoCobrado),
         complement: formatCurrencyUsd(saldo),
         paymentMethods: paymentMethods.length > 0 ? paymentMethods.join(", ") : "Sin pagos",
       };

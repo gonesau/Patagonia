@@ -3,6 +3,7 @@ import type { Compra } from "@/types/compra.types";
 
 type JsPDFConstructor = typeof import("jspdf").jsPDF;
 type AutoTableFn = typeof import("jspdf-autotable").default;
+type PdfWithAutoTable = jsPDF & { lastAutoTable?: { finalY: number } };
 
 let pdfDepsPromise: Promise<{ jsPDFCtor: JsPDFConstructor; autoTable: AutoTableFn }> | null = null;
 
@@ -87,6 +88,58 @@ export interface GenerateTourVagosPdfOptions {
   comprasTour?: Compra[];
 }
 
+type RgbColor = [number, number, number];
+
+interface TourHeaderLayout {
+  leftX: number;
+  rightX: number;
+  topY: number;
+  textDark: RgbColor;
+  textMuted: RgbColor;
+}
+
+const HEADER_LINE_HEIGHT_MM = 5;
+const HEADER_COLUMN_GAP_MM = 8;
+
+function drawTourHeader(pdf: jsPDF, data: TourVagosPdfData, layout: TourHeaderLayout): number {
+  const { leftX, rightX, topY, textDark, textMuted } = layout;
+  const columnWidth = (rightX - leftX - HEADER_COLUMN_GAP_MM) / 2;
+
+  pdf.setFontSize(18);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...textDark);
+  const tourNameLines: string[] = pdf.splitTextToSize(data.tourName, columnWidth);
+  pdf.text(tourNameLines, leftX, topY + 6);
+  const tourNameBottomY = topY + 6 + (tourNameLines.length - 1) * 7;
+
+  const labelsY = tourNameBottomY + 8;
+  pdf.setFontSize(9);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...textMuted);
+  pdf.text("Fecha y hora", leftX, labelsY);
+
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...textDark);
+  const dateLines: string[] = pdf.splitTextToSize(data.scheduledDateTime, columnWidth);
+  pdf.text(dateLines, leftX, labelsY + HEADER_LINE_HEIGHT_MM);
+
+  pdf.setFontSize(9);
+  pdf.setFont("helvetica", "normal");
+  pdf.setTextColor(...textMuted);
+  pdf.text("Guías encargados", rightX, topY + 6, { align: "right" });
+
+  pdf.setFontSize(10);
+  pdf.setFont("helvetica", "bold");
+  pdf.setTextColor(...textDark);
+  const guideLines: string[] = pdf.splitTextToSize(data.guidesLabel, columnWidth);
+  pdf.text(guideLines, rightX, topY + 6 + HEADER_LINE_HEIGHT_MM, { align: "right" });
+
+  const leftBottomY = labelsY + dateLines.length * HEADER_LINE_HEIGHT_MM;
+  const rightBottomY = topY + 6 + guideLines.length * HEADER_LINE_HEIGHT_MM;
+  return Math.max(leftBottomY, rightBottomY);
+}
+
 export async function generateTourVagosPdf(
   data: TourVagosPdfData,
   options: GenerateTourVagosPdfOptions = {},
@@ -119,28 +172,15 @@ export async function generateTourVagosPdf(
     }
   }
 
-  const metaX = options.logoUrl ? 50 : marginX;
-  
-  // Título Principal
-  pdf.setFontSize(18);
-  pdf.setTextColor(...textDark);
-  pdf.setFont("helvetica", "bold");
-  pdf.text(data.tourName, metaX, startY + 6);
-  
-  // Retícula de Metadatos
-  pdf.setFontSize(9);
-  pdf.setFont("helvetica", "normal");
-  pdf.setTextColor(...textMuted);
-  pdf.text("Fecha y hora", metaX, startY + 16);
-  pdf.text("Guías encargados", metaX + 65, startY + 16);
-  
-  pdf.setFontSize(10);
-  pdf.setTextColor(...textDark);
-  pdf.setFont("helvetica", "bold");
-  pdf.text(data.scheduledDateTime, metaX, startY + 21);
-  pdf.text(data.guidesLabel, metaX + 65, startY + 21);
-  
-  startY = Math.max(startY + 32, options.logoUrl ? 52 : 38);
+  const headerBottomY = drawTourHeader(pdf, data, {
+    leftX: options.logoUrl ? 50 : marginX,
+    rightX: pageWidth - marginX,
+    topY: startY,
+    textDark,
+    textMuted,
+  });
+
+  startY = Math.max(headerBottomY + 8, options.logoUrl ? 52 : 38);
 
   pdf.setFontSize(9);
   pdf.setFont("helvetica", "italic");
@@ -189,7 +229,7 @@ export async function generateTourVagosPdf(
     },
   });
 
-  let currentY = (pdf as any).lastAutoTable?.finalY ?? startY + 10;
+  let currentY = (pdf as PdfWithAutoTable).lastAutoTable?.finalY ?? startY + 10;
 
   const checkPageBreak = (neededHeight: number) => {
     if (currentY + neededHeight > pageHeight - 20) {
@@ -316,7 +356,7 @@ export async function generateTourVagosPdf(
   }
 
   // 4. Global Footer: Paginación
-  const totalPages = (pdf as any).internal.getNumberOfPages();
+  const totalPages = pdf.getNumberOfPages();
   for (let i = 1; i <= totalPages; i++) {
     pdf.setPage(i);
     pdf.setFontSize(9);

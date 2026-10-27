@@ -1,13 +1,11 @@
 import { lazy } from "react";
-import { Navigate, Outlet, RouterProvider, createBrowserRouter } from "react-router-dom";
+import { RouterProvider, createBrowserRouter } from "react-router-dom";
 import { Layout } from "@/components/layout/Layout";
-import { useAuth } from "@/hooks/useAuth";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { AccessDeniedPage } from "@/pages/auth/AccessDeniedPage";
 import { RegistroPublicoPage } from "@/pages/registro/RegistroPublicoPage";
-import type { UserRole } from "@/types/usuario.types";
-import { getDefaultRoute } from "@/auth/permissions";
 import { RouteErrorFallback } from "@/components/errors/RouteErrorFallback";
+import { HomeRedirect, ProtectedRoute } from "./routeGuards";
 
 const DashboardPage = lazy(() =>
   import("@/pages/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
@@ -44,30 +42,6 @@ const AdministracionPage = lazy(() =>
     default: m.AdministracionPage,
   })),
 );
-
-function ProtectedRoute({ roles }: { roles?: UserRole[] }) {
-  const { firebaseUser, isLoading, role, errorMessage } = useAuth();
-
-  if (isLoading) {
-    return <div className="p-8 text-sm text-textDark">Cargando sesión...</div>;
-  }
-  if (!firebaseUser) {
-    return <Navigate to="/login" replace />;
-  }
-  if (errorMessage) {
-    return <Navigate to="/acceso-denegado" replace />;
-  }
-  if (roles && (!role || !roles.includes(role))) {
-    return <Navigate to="/acceso-denegado" replace />;
-  }
-
-  return <Outlet />;
-}
-
-function HomeRedirect() {
-  const { role } = useAuth();
-  return <Navigate to={getDefaultRoute(role)} replace />;
-}
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage />, errorElement: <RouteErrorFallback /> },

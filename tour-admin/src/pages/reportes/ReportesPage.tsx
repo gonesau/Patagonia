@@ -7,6 +7,8 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { toursService } from "@/services/toursService";
 import { pagosService } from "@/services/pagosService";
+import { devolucionesService } from "@/services/devolucionesService";
+import { calcularNetoCaja } from "@/domain/ledgerInscripcion";
 import { comprasService } from "@/services/comprasService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { calculateTourMargin } from "@/utils/financiero.utils";
@@ -190,11 +192,15 @@ export function ReportesPage() {
       });
       const reportRows = await Promise.all(
         filtered.map(async (tour) => {
-          const [pagos, compras] = await Promise.all([
+          const [pagos, devoluciones, compras] = await Promise.all([
             pagosService.listByTour(tour.id),
+            devolucionesService.listByTour(tour.id),
             comprasService.listByTour(tour.id),
           ]);
-          const ingresos = pagos.reduce((total, item) => total + item.monto, 0);
+          const ingresos = calcularNetoCaja(
+            pagos.reduce((total, item) => total + item.monto, 0),
+            devoluciones.reduce((total, item) => total + item.monto, 0),
+          );
           const costoCompras = compras.reduce((total, item) => total + item.monto, 0);
           const margin = calculateTourMargin(
             ingresos,

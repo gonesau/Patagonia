@@ -17,6 +17,8 @@ import { terrenosService } from "@/services/terrenosService";
 import { toursService } from "@/services/toursService";
 import { calculateTourMargin } from "@/utils/financiero.utils";
 import { pagosService } from "@/services/pagosService";
+import { devolucionesService } from "@/services/devolucionesService";
+import { calcularNetoCaja } from "@/domain/ledgerInscripcion";
 import { comprasService } from "@/services/comprasService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
@@ -243,11 +245,15 @@ export function PlantillasPage() {
       const ocurrencias = await toursService.listByPlantilla(plantilla.id, { includeInactive: true });
       const rows: Array<[string, string, string, string, string]> = [];
       for (const tour of ocurrencias) {
-        const [pagos, compras] = await Promise.all([
+        const [pagos, devoluciones, compras] = await Promise.all([
           pagosService.listByTour(tour.id),
+          devolucionesService.listByTour(tour.id),
           comprasService.listByTour(tour.id),
         ]);
-        const ingresos = pagos.reduce((t, p) => t + p.monto, 0);
+        const ingresos = calcularNetoCaja(
+          pagos.reduce((t, p) => t + p.monto, 0),
+          devoluciones.reduce((t, item) => t + item.monto, 0),
+        );
         const costoCompras = compras.reduce((t, c) => t + c.monto, 0);
         const margin = calculateTourMargin(ingresos, tour.costoTransporte ?? 0, costoCompras, tour.costosExtras ?? 0);
         const inscritos = String(await inscripcionesService.countActivas(tour.id));

@@ -1,23 +1,24 @@
 import {
   Timestamp,
-  addDoc,
   collection,
   doc,
   getDocs,
   limit,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
-  getDoc,
   startAfter,
   type QueryConstraint,
   where,
 } from "firebase/firestore";
 import type { Pago } from "@/types/pago.types";
+import type { Inscripcion } from "@/types/inscripcion.types";
+import { LedgerError, redondearMonto, validarRegistroPago } from "@/domain/ledgerInscripcion";
+import { omitUndefinedFields, resolveComprobanteFields } from "@/utils/comprobantes";
 import { db } from "./firebase";
 import { timestampToDate } from "./firestoreMappers";
-import { inscripcionesService } from "./inscripcionesService";
-import type { Inscripcion } from "@/types/inscripcion.types";
+import { ServiceError } from "./serviceErrors";
 import { DEFAULT_PAGE_SIZE, type PaginatedResult, type PaginationParams } from "./pagination";
 
 export const pagosService = {
@@ -39,31 +40,44 @@ export const pagosService = {
     return snapshot.docs.map((item) => timestampToDate({ id: item.id, ...item.data() } as Record<string, unknown>) as unknown as Pago);
   },
   async create(data: Omit<Pago, "id">): Promise<void> {
-    const sanitizedEntries = Object.entries({
-      ...data,
-      registradoPor: data.registradoPor ?? "sistema",
-      fecha: data.fecha ?? new Date(),
-    }).filter(([, value]) => value !== undefined);
-    const sanitized = Object.fromEntries(sanitizedEntries);
-    await addDoc(collection(db, "pagos"), {
-      ...sanitized,
-      creadoEn: serverTimestamp(),
-    });
     const inscripcionRef = doc(db, "tours", data.tourId, "inscripciones", data.inscripcionId);
-    const inscripcionSnapshot = await getDoc(inscripcionRef);
-    if (!inscripcionSnapshot.exists()) {
-      return;
+    const pagoRef = doc(collection(db, "pagos"));
+    try {
+      await runTransaction(db, async (transaction) => {
+        const inscripcionSnapshot = await transaction.get(inscripcionRef);
+        if (!inscripcionSnapshot.exists()) {
+          throw new ServiceError("No se encontró la inscripción para registrar el pago.");
+        }
+        const inscripcion = inscripcionSnapshot.data() as Inscripcion;
+        const saldos = validarRegistroPago(inscripcion, data.monto);
+        const comprobantes = resolveComprobanteFields(data);
+        const payload = omitUndefinedFields({
+          inscripcionId: data.inscripcionId,
+          tourId: data.tourId,
+          vagoId: data.vagoId,
+          monto: redondearMonto(data.monto),
+          metodoPagoId: data.metodoPagoId,
+          metodoPago: data.metodoPago,
+          fecha: data.fecha ?? new Date(),
+          notas: data.notas,
+          registradoPor: data.registradoPor ?? "sistema",
+          ...comprobantes,
+          creadoEn: serverTimestamp(),
+        });
+        transaction.set(pagoRef, payload);
+        transaction.update(inscripcionRef, {
+          montoCobrado: saldos.montoCobrado,
+          montoDevuelto: saldos.montoDevuelto,
+          montoPagado: saldos.montoPagado,
+          estadoPago: saldos.estadoPago,
+        });
+      });
+    } catch (error) {
+      if (error instanceof LedgerError) {
+        throw new ServiceError(error.message);
+      }
+      throw error;
     }
-    const currentInscripcion = { id: inscripcionSnapshot.id, ...inscripcionSnapshot.data() } as Inscripcion;
-    const allPayments = await this.listByTour(data.tourId);
-    const paidAmount = allPayments
-      .filter((item) => item.inscripcionId === data.inscripcionId)
-      .reduce((total, item) => total + item.monto, 0);
-
-    const paymentState: Inscripcion["estadoPago"] =
-      paidAmount <= 0 ? "pendiente" : paidAmount < currentInscripcion.montoTotal ? "parcial" : "completo";
-
-    await inscripcionesService.updatePaymentState(data.tourId, data.inscripcionId, paidAmount, paymentState);
   },
   async listPageByTour(tourId: string, options: PaginationParams = {}): Promise<PaginatedResult<Pago>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;

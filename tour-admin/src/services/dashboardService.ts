@@ -3,10 +3,14 @@ import { collection, getCountFromServer, getDocs, orderBy, query, where } from "
 import { db } from "./firebase";
 import { toursService } from "./toursService";
 import { pagosService } from "./pagosService";
+import { devolucionesService } from "./devolucionesService";
+import { calcularNetoCaja, redondearMonto } from "@/domain/ledgerInscripcion";
 import { guiasService } from "./guiasService";
 import { guiaDocumentosService } from "./guiaDocumentosService";
 import { inscripcionesService } from "./inscripcionesService";
 import type { UserRole } from "@/types/usuario.types";
+import type { Pago } from "@/types/pago.types";
+import type { Devolucion } from "@/types/devolucion.types";
 import type { TourOcurrencia } from "@/types/tour.types";
 
 export interface DashboardAuthProfile {
@@ -299,17 +303,30 @@ export async function getDashboardMetrics(
 
   // ── Pagos ─────────────────────────────────────────────────────────────────
   // La información financiera (pagos) está reservada para administradores.
-  const pagosDelPeriodo = isAdmin
-    ? await pagosService.listBetweenFechas(periodStart, periodEnd).catch(() => [])
-    : [];
+  const emptyPagos: Pago[] = [];
+  const emptyDevoluciones: Devolucion[] = [];
+  const [pagosDelPeriodo, devolucionesDelPeriodo] = isAdmin
+    ? await Promise.all([
+        pagosService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyPagos),
+        devolucionesService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyDevoluciones),
+      ])
+    : [emptyPagos, emptyDevoluciones];
 
   const ingresosMes = isAdmin
-    ? pagosDelPeriodo
-        .filter((p) => {
-          const f = new Date(p.fecha);
-          return f >= monthStart && f <= monthEnd;
-        })
-        .reduce((s, p) => s + p.monto, 0)
+    ? calcularNetoCaja(
+        pagosDelPeriodo
+          .filter((p) => {
+            const f = new Date(p.fecha);
+            return f >= monthStart && f <= monthEnd;
+          })
+          .reduce((s, p) => s + p.monto, 0),
+        devolucionesDelPeriodo
+          .filter((devolucion) => {
+            const f = new Date(devolucion.fecha);
+            return f >= monthStart && f <= monthEnd;
+          })
+          .reduce((s, devolucion) => s + devolucion.monto, 0),
+      )
     : 0;
 
   // ── Alertas documentos ────────────────────────────────────────────────────
@@ -383,13 +400,19 @@ export async function getDashboardMetrics(
   // ── Ingresos mensuales (Métrica 1) ────────────────────────────────────────
   const buckets = lastNMonths(periodMonths);
   const ingresosMensuales: MonthlySeries[] = buckets.map((b) => {
-    const total = pagosDelPeriodo
+    const cobrado = pagosDelPeriodo
       .filter((p) => {
         const d = new Date(p.fecha);
         return d.getFullYear() === b.year && d.getMonth() === b.month;
       })
       .reduce((s, p) => s + p.monto, 0);
-    return { mes: b.label, valor: total };
+    const devuelto = devolucionesDelPeriodo
+      .filter((devolucion) => {
+        const d = new Date(devolucion.fecha);
+        return d.getFullYear() === b.year && d.getMonth() === b.month;
+      })
+      .reduce((s, devolucion) => s + devolucion.monto, 0);
+    return { mes: b.label, valor: calcularNetoCaja(cobrado, devuelto) };
   });
 
   // ── Ingresos vs Gastos (Métrica 6) ───────────────────────────────────────
@@ -398,6 +421,17 @@ export async function getDashboardMetrics(
     pagosMapByTour.set(p.tourId, (pagosMapByTour.get(p.tourId) ?? 0) + p.monto);
   }
   const ingresosVsGastos = buildIngresosVsGastos(toursInPeriod, pagosMapByTour, periodMonths);
+  for (const devolucion of devolucionesDelPeriodo) {
+    const fecha = new Date(devolucion.fecha);
+    const serie = ingresosVsGastos.find((item) => {
+      const bucket = buckets.find((candidate) => candidate.label === item.mes);
+      return bucket?.year === fecha.getFullYear() && bucket.month === fecha.getMonth();
+    });
+    if (!serie) {
+      continue;
+    }
+    serie.ingresos = redondearMonto(serie.ingresos - devolucion.monto);
+  }
 
   // ── Métodos de pago (Métrica 9) ───────────────────────────────────────────
   const metodosMap: Record<string, number> = {};

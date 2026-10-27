@@ -1,6 +1,7 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.enmascararNombre = exports.camposFaltantesDe = exports.RegistroNegocioError = void 0;
+exports.montoAcordadoInicial = montoAcordadoInicial;
 exports.crearTokenRegistro = crearTokenRegistro;
 exports.crearLinkRegistro = crearLinkRegistro;
 exports.consultarLinkRegistro = consultarLinkRegistro;
@@ -11,6 +12,13 @@ const node_crypto_1 = require("node:crypto");
 const registroIdentidad_js_1 = require("../domain/registroIdentidad.js");
 Object.defineProperty(exports, "camposFaltantesDe", { enumerable: true, get: function () { return registroIdentidad_js_1.camposFaltantesDe; } });
 Object.defineProperty(exports, "enmascararNombre", { enumerable: true, get: function () { return registroIdentidad_js_1.enmascararNombre; } });
+function montoAcordadoInicial(precioVenta) {
+    const precio = Number(precioVenta);
+    if (!Number.isFinite(precio) || precio <= 0) {
+        return 0;
+    }
+    return Math.round(precio * 100) / 100;
+}
 class RegistroNegocioError extends Error {
     codigo;
     constructor(codigo, message) {

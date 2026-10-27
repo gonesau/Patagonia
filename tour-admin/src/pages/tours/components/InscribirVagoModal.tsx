@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { Autocomplete, type AutocompleteOption } from "@/components/ui/Autocomplete";
 import { AlertMessage } from "@/components/ui/AlertMessage";
+import { Select } from "@/components/ui/Select";
 import { vagosService } from "@/services/vagosService";
 import type { Vago } from "@/types/vago.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
@@ -205,22 +206,17 @@ export function InscribirVagoModal({
 
             {tieneAnticipo ? (
               <>
-                <label className="mt-2 flex flex-col gap-1 text-sm">
-                  <span className="font-medium">Método de pago</span>
-                  <select
-                    className="rounded-md border border-border bg-white px-3 py-2"
+                <div className="mt-2">
+                  <Select
                     disabled={disableForm}
+                    isRequired
+                    label="Método de pago"
                     onChange={(event) => setMetodoPagoId(event.target.value)}
+                    options={paymentMethods.map((item) => ({ value: item.id, label: item.nombre }))}
+                    placeholderOption="Seleccioná un método"
                     value={metodoPagoId}
-                  >
-                    <option value="">Selecciona</option>
-                    {paymentMethods.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.nombre}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
 
                 <label className="mt-2 flex flex-col gap-1 text-sm">
                   <span className="font-medium">Comprobante (opcional)</span>

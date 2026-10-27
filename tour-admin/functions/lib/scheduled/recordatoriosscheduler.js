@@ -6,6 +6,7 @@ const scheduler_1 = require("firebase-functions/v2/scheduler");
 const firestore_1 = require("firebase-admin/firestore");
 const firebaseAdmin_1 = require("../shared/firebaseAdmin");
 const emailService_1 = require("../shared/emailService");
+const emailRecipients_1 = require("../shared/emailRecipients");
 const configEmailTemplates_1 = require("../shared/configEmailTemplates");
 exports.recordatoriosscheduler = (0, scheduler_1.onSchedule)({ schedule: "0 8 * * *", timeZone: "America/El_Salvador" }, async () => {
     const now = new Date();
@@ -38,12 +39,11 @@ exports.recordatoriosscheduler = (0, scheduler_1.onSchedule)({ schedule: "0 8 * 
             const plantillaExtra = field === "recordatorio7dEnviado"
                 ? plantillasConfig.recordatorio7dCuerpoHtml
                 : plantillasConfig.recordatorio1dCuerpoHtml;
-            for (const inscripcion of inscripciones.docs) {
-                const data = inscripcion.data();
-                const baseHtml = `<p>Recordatorio de salida para ${tour.nombre}. Punto de encuentro: ${tour.puntoEncuentro ?? "Por confirmar"}</p>`;
-                const htmlBody = [baseHtml, plantillaExtra ?? ""].filter(Boolean).join("");
+            const baseHtml = `<p>Recordatorio de salida para ${tour.nombre}. Punto de encuentro: ${tour.puntoEncuentro ?? "Por confirmar"}</p>`;
+            const htmlBody = [baseHtml, plantillaExtra ?? ""].filter(Boolean).join("");
+            for (const email of (0, emailRecipients_1.emailsDeInscripciones)(inscripciones.docs.map((item) => item.data()))) {
                 await (0, emailService_1.sendEmail)({
-                    to: data.vagoEmail,
+                    to: email,
                     subject: `Recordatorio de tour - ${tour.nombre}`,
                     htmlBody,
                 });

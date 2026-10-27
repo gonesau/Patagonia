@@ -9,6 +9,7 @@ import type {
   TourRegistroDoc,
   VagoRegistroDoc,
 } from "./registroLinkCore.js";
+import { montoAcordadoInicial } from "./registroLinkCore.js";
 
 const links = () => adminDb.collection("registro_links");
 
@@ -81,6 +82,7 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
       fechaInicio,
       cupoMaximo: Number(data.cupoMaximo ?? 0),
       cancelado: data.cancelado === true,
+      precioVenta: montoAcordadoInicial(data.precioVenta),
     } satisfies TourRegistroDoc;
   },
 
@@ -214,7 +216,7 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
         vagoEmail,
         vagoTelefono,
         estado: "inscrito",
-        montoTotal: 0,
+        montoTotal: montoAcordadoInicial(tourData?.precioVenta),
         montoPagado: 0,
         estadoPago: "pendiente",
         inscritoEn: FieldValue.serverTimestamp(),

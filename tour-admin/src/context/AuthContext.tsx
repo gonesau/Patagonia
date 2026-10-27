@@ -1,59 +1,31 @@
 import {
-  createContext,
   useCallback,
-  useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
-import {
-  FirebaseError,
-} from "firebase/app";
+import { FirebaseError } from "firebase/app";
 import {
   onAuthStateChanged,
-  signInWithRedirect,
   signInWithPopup,
+  signInWithRedirect,
   signOut,
   type User,
 } from "firebase/auth";
-import { doc, getDoc } from "firebase/firestore";
-import { auth, db, googleProvider, setupAuthPersistence } from "@/services/firebase";
-import type { UserRole, UsuarioSistema } from "@/types/usuario.types";
-
-const ROLE_CLAIM_MISMATCH_MESSAGE =
-  "Tu sesión quedó desactualizada tras un cambio de permisos. Inicia sesión nuevamente.";
-
-function readTokenRole(claims: Record<string, unknown>): UserRole | null {
-  const value = claims.rol;
-  if (value === "admin" || value === "guia" || value === "operador") {
-    return value;
-  }
-  return null;
-}
-
-async function assertTokenRoleMatchesProfile(user: User, profileRole: UserRole): Promise<void> {
-  const tokenResult = await user.getIdTokenResult();
-  const tokenRole = readTokenRole(tokenResult.claims as Record<string, unknown>);
-  if (tokenRole !== null && tokenRole !== profileRole) {
-    throw new Error(ROLE_CLAIM_MISMATCH_MESSAGE);
-  }
-}
-import { timestampToDate } from "@/services/firestoreMappers";
+import { auth, googleProvider, setupAuthPersistence } from "@/services/firebase";
+import { createSessionProfileDeps } from "@/services/authSessionService";
 import { usuariosSistemaService } from "@/services/usuariosSistemaService";
+import { SessionError, resolveSessionProfile, type AuthStatus } from "@/auth/authSession";
+import type { UsuarioSistema } from "@/types/usuario.types";
+import { AuthContext, type AuthContextValue } from "@/context/authContextValue";
 
-interface AuthContextValue {
+interface SessionState {
+  status: AuthStatus;
   firebaseUser: User | null;
   profile: UsuarioSistema | null;
-  role: UserRole | null;
-  isLoading: boolean;
-  errorMessage: string | null;
-  isEmbeddedBrowser: boolean;
-  signInWithGoogle: () => Promise<void>;
-  logout: () => Promise<void>;
 }
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   "auth/unauthorized-domain":
@@ -76,16 +48,17 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
 };
 
 const EMBEDDED_BROWSER_REGEX = /(FBAN|FBAV|Instagram|Line|wv|WebView|Twitter|LinkedInApp)/i;
-const PROFILE_WAIT_MAX_ATTEMPTS = 6;
-const PROFILE_WAIT_DELAY_MS = 500;
-const PROFILE_NOT_AUTHORIZED_MESSAGE = "Tu usuario no está autorizado para acceder al sistema.";
 
 const SESSION_MAX_DURATION_MS = 6 * 60 * 60 * 1000;
 const SESSION_CHECK_INTERVAL_MS = 60 * 1000;
 const TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 const SESSION_START_KEY = "patagonia.sessionStartedAt";
-const SESSION_EXPIRED_KEY = "patagonia.sessionExpiredNotice";
+const SESSION_NOTICE_KEY = "patagonia.sessionExpiredNotice";
 const SESSION_EXPIRED_MESSAGE = "Tu sesión expiró por seguridad. Inicia sesión nuevamente.";
+const GENERIC_PROFILE_ERROR_MESSAGE = "No fue posible cargar tu perfil. Inténtalo de nuevo.";
+
+const LOADING_SESSION: SessionState = { status: "loading", firebaseUser: null, profile: null };
+const SIGNED_OUT_SESSION: SessionState = { status: "unauthenticated", firebaseUser: null, profile: null };
 
 function getSessionStart(): number | null {
   const raw = sessionStorage.getItem(SESSION_START_KEY);
@@ -109,15 +82,19 @@ function isSessionExpired(): boolean {
   return start !== null && Date.now() - start >= SESSION_MAX_DURATION_MS;
 }
 
+function consumeSessionNotice(): string | null {
+  const notice = sessionStorage.getItem(SESSION_NOTICE_KEY);
+  if (notice) {
+    sessionStorage.removeItem(SESSION_NOTICE_KEY);
+  }
+  return notice;
+}
+
 function detectEmbeddedBrowser(): boolean {
   if (typeof navigator === "undefined") {
     return false;
   }
   return EMBEDDED_BROWSER_REGEX.test(navigator.userAgent);
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 function shouldFallbackToRedirect(error: unknown): boolean {
@@ -139,73 +116,76 @@ function mapAuthErrorToMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
     return AUTH_ERROR_MESSAGES[error.code] ?? `No fue posible iniciar sesión (${error.code}).`;
   }
-
   return "No fue posible iniciar sesión. Inténtalo de nuevo.";
+}
+
+function toSessionFailureMessage(error: unknown): string {
+  return error instanceof SessionError ? error.message : GENERIC_PROFILE_ERROR_MESSAGE;
+}
+
+function logSessionFailure(error: unknown): void {
+  const code = error instanceof SessionError ? error.code : "unexpected";
+  console.error("[Auth] No fue posible validar la sesión", { code, error });
 }
 
 async function startGoogleRedirect(): Promise<void> {
   try {
     await signInWithRedirect(auth, googleProvider);
   } catch (error) {
-    throw new Error(mapAuthErrorToMessage(error));
+    throw new Error(mapAuthErrorToMessage(error), { cause: error });
   }
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [firebaseUser, setFirebaseUser] = useState<User | null>(null);
-  const [profile, setProfile] = useState<UsuarioSistema | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [session, setSession] = useState<SessionState>(LOADING_SESSION);
+  const [isSigningIn, setIsSigningIn] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [isEmbeddedBrowser] = useState<boolean>(() => detectEmbeddedBrowser());
-
-  const loadUserProfile = useCallback(async (uid: string): Promise<UserRole> => {
-    const userRef = doc(db, "usuarios_sistema", uid);
-    const snapshot = await getDoc(userRef);
-    if (!snapshot.exists()) {
-      throw new Error("Tu usuario no está autorizado para acceder al sistema.");
-    }
-    const data = timestampToDate(snapshot.data() as Omit<UsuarioSistema, "id">);
-    if (!data.activo) {
-      throw new Error("Tu usuario está desactivado, contacta a un administrador.");
-    }
-
-    setProfile({
-      ...data,
-      id: uid,
-    });
-
-    return data.rol;
-  }, []);
+  const authEventSequenceRef = useRef(0);
 
   const forceLogoutWithMessage = useCallback(async (message: string): Promise<void> => {
-    sessionStorage.setItem(SESSION_EXPIRED_KEY, message);
+    sessionStorage.setItem(SESSION_NOTICE_KEY, message);
     clearSessionStart();
     await signOut(auth);
   }, []);
 
-  const forceLogoutExpired = useCallback(async (): Promise<void> => {
-    await forceLogoutWithMessage(SESSION_EXPIRED_MESSAGE);
-  }, [forceLogoutWithMessage]);
+  const handleSignedOut = useCallback(() => {
+    clearSessionStart();
+    setSession(SIGNED_OUT_SESSION);
+    setErrorMessage(consumeSessionNotice());
+    setIsSigningIn(false);
+  }, []);
 
-  const loadUserProfileWithRetry = useCallback(async (uid: string): Promise<UserRole> => {
-    let lastError: unknown;
-    for (let attempt = 0; attempt < PROFILE_WAIT_MAX_ATTEMPTS; attempt += 1) {
-      try {
-        return await loadUserProfile(uid);
-      } catch (error) {
-        lastError = error;
-        const shouldRetry =
-          error instanceof Error &&
-          error.message === PROFILE_NOT_AUTHORIZED_MESSAGE &&
-          attempt < PROFILE_WAIT_MAX_ATTEMPTS - 1;
-        if (!shouldRetry) {
-          throw error;
-        }
-        await delay(PROFILE_WAIT_DELAY_MS);
+  const handleSignedIn = useCallback(
+    async (currentUser: User, sequence: number): Promise<void> => {
+      const isStale = () => sequence !== authEventSequenceRef.current;
+      if (isSessionExpired()) {
+        await forceLogoutWithMessage(SESSION_EXPIRED_MESSAGE);
+        return;
       }
-    }
-    throw (lastError instanceof Error ? lastError : new Error("No fue posible cargar tu perfil."));
-  }, [loadUserProfile]);
+      setSession(LOADING_SESSION);
+      try {
+        const profile = await resolveSessionProfile(createSessionProfileDeps(currentUser));
+        if (isStale()) {
+          return;
+        }
+        if (getSessionStart() === null) {
+          setSessionStart(Date.now());
+        }
+        setSession({ status: "authenticated", firebaseUser: currentUser, profile });
+        setErrorMessage(null);
+        setIsSigningIn(false);
+        void usuariosSistemaService.registerLastAccess(currentUser.uid).catch(() => undefined);
+      } catch (error) {
+        if (isStale()) {
+          return;
+        }
+        logSessionFailure(error);
+        await forceLogoutWithMessage(toSessionFailureMessage(error));
+      }
+    },
+    [forceLogoutWithMessage],
+  );
 
   useEffect(() => {
     let isMounted = true;
@@ -216,50 +196,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!isMounted) {
         return;
       }
-      unsubscribe = onAuthStateChanged(auth, async (currentUser) => {
-        setIsLoading(true);
-
+      unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+        authEventSequenceRef.current += 1;
+        const sequence = authEventSequenceRef.current;
         if (!currentUser) {
-          setFirebaseUser(null);
-          setProfile(null);
-          const expiredNotice = sessionStorage.getItem(SESSION_EXPIRED_KEY);
-          if (expiredNotice) {
-            sessionStorage.removeItem(SESSION_EXPIRED_KEY);
-            setErrorMessage(expiredNotice);
-          } else {
-            setErrorMessage(null);
-          }
-          setIsLoading(false);
+          handleSignedOut();
           return;
         }
-
-        if (isSessionExpired()) {
-          setProfile(null);
-          await forceLogoutExpired();
-          return;
-        }
-
-        setErrorMessage(null);
-        setFirebaseUser(currentUser);
-        if (getSessionStart() === null) {
-          setSessionStart(Date.now());
-        }
-
-        try {
-          const profileRole = await loadUserProfileWithRetry(currentUser.uid);
-          await currentUser.getIdToken(true);
-          await assertTokenRoleMatchesProfile(currentUser, profileRole);
-          void usuariosSistemaService.registerLastAccess(currentUser.uid).catch(() => undefined);
-        } catch (error) {
-          setProfile(null);
-          setErrorMessage(
-            error instanceof Error ? error.message : "No fue posible cargar tu perfil.",
-          );
-          clearSessionStart();
-          await signOut(auth);
-        } finally {
-          setIsLoading(false);
-        }
+        void handleSignedIn(currentUser, sequence);
       });
     };
 
@@ -269,7 +213,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isMounted = false;
       unsubscribe();
     };
-  }, [loadUserProfileWithRetry, forceLogoutExpired]);
+  }, [handleSignedIn, handleSignedOut]);
+
+  const { firebaseUser, profile } = session;
 
   useEffect(() => {
     if (!firebaseUser) {
@@ -277,35 +223,37 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
     const interval = window.setInterval(() => {
       if (isSessionExpired()) {
-        void forceLogoutExpired();
+        void forceLogoutWithMessage(SESSION_EXPIRED_MESSAGE);
       }
     }, SESSION_CHECK_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [firebaseUser, forceLogoutExpired]);
+  }, [firebaseUser, forceLogoutWithMessage]);
+
+  const profileRole = profile?.rol;
 
   useEffect(() => {
-    if (!firebaseUser) {
+    if (!firebaseUser || !profileRole) {
       return;
     }
     const interval = window.setInterval(() => {
       void (async () => {
         try {
-          await firebaseUser.getIdToken(true);
-          const currentRole = profile?.rol;
-          if (currentRole) {
-            await assertTokenRoleMatchesProfile(firebaseUser, currentRole);
+          const tokenRole = await createSessionProfileDeps(firebaseUser).refreshTokenRole();
+          if (tokenRole !== null && tokenRole !== profileRole) {
+            throw new SessionError("role-mismatch");
           }
-        } catch {
-          await forceLogoutWithMessage(ROLE_CLAIM_MISMATCH_MESSAGE);
+        } catch (error) {
+          logSessionFailure(error);
+          await forceLogoutWithMessage(new SessionError("role-mismatch").message);
         }
       })();
     }, TOKEN_REFRESH_INTERVAL_MS);
     return () => window.clearInterval(interval);
-  }, [firebaseUser, profile?.rol, forceLogoutWithMessage]);
+  }, [firebaseUser, profileRole, forceLogoutWithMessage]);
 
   const signInWithGoogle = useCallback(async () => {
     setErrorMessage(null);
-    setIsLoading(true);
+    setIsSigningIn(true);
     try {
       if (isEmbeddedBrowser) {
         await startGoogleRedirect();
@@ -316,50 +264,51 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (shouldFallbackToRedirect(error)) {
         try {
           await startGoogleRedirect();
+          return;
         } catch (redirectError) {
           setErrorMessage(
             redirectError instanceof Error
               ? redirectError.message
               : "No fue posible redirigir a Google. Inténtalo de nuevo.",
           );
+          setIsSigningIn(false);
+          return;
         }
-        return;
       }
       setErrorMessage(mapAuthErrorToMessage(error));
-    } finally {
-      setIsLoading(false);
+      setIsSigningIn(false);
     }
   }, [isEmbeddedBrowser]);
 
   const logout = useCallback(async () => {
     clearSessionStart();
-    sessionStorage.removeItem(SESSION_EXPIRED_KEY);
+    sessionStorage.removeItem(SESSION_NOTICE_KEY);
     await signOut(auth);
-    setProfile(null);
   }, []);
 
   const value = useMemo<AuthContextValue>(
     () => ({
+      authStatus: session.status,
       firebaseUser,
       profile,
       role: profile?.rol ?? null,
-      isLoading,
+      isLoading: session.status === "loading" || isSigningIn,
       errorMessage,
       isEmbeddedBrowser,
       signInWithGoogle,
       logout,
     }),
-    [errorMessage, firebaseUser, isEmbeddedBrowser, isLoading, logout, profile, signInWithGoogle],
+    [
+      errorMessage,
+      firebaseUser,
+      isEmbeddedBrowser,
+      isSigningIn,
+      logout,
+      profile,
+      session.status,
+      signInWithGoogle,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
-}
-
-export function useAuthContext() {
-  const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuthContext debe usarse dentro de AuthProvider.");
-  }
-
-  return context;
 }

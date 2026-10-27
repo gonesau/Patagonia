@@ -57,7 +57,7 @@ export function Sidebar({ isCollapsed, isMobileOpen, onCloseMobile }: SidebarPro
               className={({ isActive }) =>
                 `flex items-center rounded-md px-3 py-2 text-sm ${
                   isCollapsed ? "justify-center" : "gap-3"
-                } ${isActive ? "bg-primary text-dark-900" : "hover:bg-dark-800"}`
+                } ${isActive ? "bg-brand text-dark-900" : "hover:bg-dark-800"}`
               }
               title={label}
             >
@@ -94,7 +94,7 @@ export function Sidebar({ isCollapsed, isMobileOpen, onCloseMobile }: SidebarPro
               to={to}
               className={({ isActive }) =>
                 `flex items-center gap-3 rounded-md px-3 py-2 text-sm ${
-                  isActive ? "bg-primary text-dark-900" : "hover:bg-dark-800"
+                  isActive ? "bg-brand text-dark-900" : "hover:bg-dark-800"
                 }`
               }
               onClick={onCloseMobile}

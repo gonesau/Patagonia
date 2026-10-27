@@ -2,6 +2,7 @@ import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
+import { emailsDeInscripciones } from "../shared/emailRecipients";
 
 export const enviarRecordatorioManual = onCall(async (request) => {
   if (!request.auth) {
@@ -31,10 +32,10 @@ export const enviarRecordatorioManual = onCall(async (request) => {
   }
 
   const inscripciones = await query.get();
-  for (const doc of inscripciones.docs) {
-    const data = doc.data();
+  const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
+  for (const email of destinatarios) {
     await sendEmail({
-      to: data.vagoEmail,
+      to: email,
       subject: `Recordatorio manual - ${tour.nombre}`,
       htmlBody: `<p>${mensajePersonalizado}</p>`,
     });
@@ -42,7 +43,8 @@ export const enviarRecordatorioManual = onCall(async (request) => {
   await adminDb.collection("notificaciones").add({
     tourId,
     tipo: "manual",
-    destinatarios: inscripciones.docs.map((item) => item.data().vagoEmail),
+    destinatarios,
+    omitidosSinEmail: inscripciones.size - destinatarios.length,
     estado: "enviada",
     enviadaEn: new Date(),
   });

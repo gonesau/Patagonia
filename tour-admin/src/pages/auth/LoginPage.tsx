@@ -3,9 +3,9 @@ import { useAuth } from "@/hooks/useAuth";
 import { ArrowRight, Loader2, AlertCircle } from "lucide-react";
 
 export function LoginPage() {
-  const { firebaseUser, isLoading, errorMessage, isEmbeddedBrowser, signInWithGoogle } = useAuth();
+  const { authStatus, isLoading, errorMessage, isEmbeddedBrowser, signInWithGoogle } = useAuth();
 
-  if (firebaseUser) {
+  if (authStatus === "authenticated") {
     return <Navigate to="/" replace />;
   }
 
@@ -55,7 +55,10 @@ export function LoginPage() {
           )}
 
           {errorMessage && (
-            <div className="p-4 rounded-xl bg-danger/10 border border-danger/20 flex items-start gap-3 text-sm text-danger">
+            <div
+              className="p-4 rounded-xl bg-danger/10 border border-danger/20 flex items-start gap-3 text-sm text-danger"
+              role="alert"
+            >
               <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
               <p>{errorMessage}</p>
             </div>

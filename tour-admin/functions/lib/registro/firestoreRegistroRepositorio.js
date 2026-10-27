@@ -4,6 +4,7 @@ exports.firestoreRegistroRepositorio = void 0;
 const firestore_1 = require("firebase-admin/firestore");
 const firebaseAdmin_js_1 = require("../shared/firebaseAdmin.js");
 const registroIdentidad_js_1 = require("../domain/registroIdentidad.js");
+const registroLinkCore_js_1 = require("./registroLinkCore.js");
 const links = () => firebaseAdmin_js_1.adminDb.collection("registro_links");
 function asDate(value) {
     if (value instanceof firestore_1.Timestamp) {
@@ -69,6 +70,7 @@ exports.firestoreRegistroRepositorio = {
             fechaInicio,
             cupoMaximo: Number(data.cupoMaximo ?? 0),
             cancelado: data.cancelado === true,
+            precioVenta: (0, registroLinkCore_js_1.montoAcordadoInicial)(data.precioVenta),
         };
     },
     async crearLink(doc) {
@@ -191,7 +193,7 @@ exports.firestoreRegistroRepositorio = {
                 vagoEmail,
                 vagoTelefono,
                 estado: "inscrito",
-                montoTotal: 0,
+                montoTotal: (0, registroLinkCore_js_1.montoAcordadoInicial)(tourData?.precioVenta),
                 montoPagado: 0,
                 estadoPago: "pendiente",
                 inscritoEn: firestore_1.FieldValue.serverTimestamp(),

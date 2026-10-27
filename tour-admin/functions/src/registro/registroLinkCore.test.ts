@@ -3,6 +3,7 @@ import {
   completarRegistroLink,
   consultarLinkRegistro,
   crearLinkRegistro,
+  montoAcordadoInicial,
   resolverIdentidadRegistro,
   type InscripcionActivaDoc,
   type RegistroLinkDoc,
@@ -10,6 +11,19 @@ import {
   type TourRegistroDoc,
   type VagoRegistroDoc,
 } from "./registroLinkCore.js";
+
+describe("montoAcordadoInicial", () => {
+  it("usa el precio de venta del tour redondeado a centavos", () => {
+    expect(montoAcordadoInicial(45)).toBe(45);
+    expect(montoAcordadoInicial(19.999)).toBe(20);
+  });
+
+  it("devuelve 0 cuando el tour no tiene un precio válido", () => {
+    expect(montoAcordadoInicial(undefined)).toBe(0);
+    expect(montoAcordadoInicial("abc")).toBe(0);
+    expect(montoAcordadoInicial(-5)).toBe(0);
+  });
+});
 
 function tourBase(): TourRegistroDoc {
   return {

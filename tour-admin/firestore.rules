@@ -99,6 +99,11 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
+    match /devoluciones/{devolucionId} {
+      allow read: if isAdmin();
+      allow write: if isAdmin();
+    }
+
     match /usuarios_sistema/{userId} {
       allow read: if isAdmin() || (isAuth() && request.auth.uid == userId);
       allow create, delete: if isAdmin();
