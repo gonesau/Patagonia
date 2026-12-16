@@ -4,7 +4,7 @@ import { adminDb } from "../shared/firebaseAdmin";
 import { assertAdmin, getFirestoreAdmin } from "../shared/backupConfig";
 
 export const getBackupStatus = onCall(async (request) => {
-  assertAdmin(request);
+  await assertAdmin(request);
 
   const { backupId } = request.data as { backupId?: string };
   if (!backupId) {

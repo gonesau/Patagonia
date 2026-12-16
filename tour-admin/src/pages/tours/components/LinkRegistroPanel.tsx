@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { AlertMessage } from "@/components/ui/AlertMessage";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Spinner } from "@/components/ui/Spinner";
+import { notify } from "@/services/notify";
 import { registroLinkService, type RegistroLinkResumen } from "@/services/registroLinkService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 
@@ -28,6 +31,8 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
   const [advertencia, setAdvertencia] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [tokenToRevoke, setTokenToRevoke] = useState<string | null>(null);
+  const [isRevoking, setIsRevoking] = useState(false);
 
   const cargar = async () => {
     setIsLoading(true);
@@ -59,6 +64,7 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
       const creado = await registroLinkService.crear(tourId);
       await navigator.clipboard.writeText(creado.url);
       setCopiedToken(creado.token);
+      notify.success("Link generado y copiado al portapapeles.");
       if (creado.advertenciaCupo) {
         setAdvertencia("El tour no tiene cupos libres. El link no reserva lugar y fallará al enviarse si sigue lleno.");
       }
@@ -72,38 +78,52 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
     const url = `${window.location.origin}/registro/${token}`;
     await navigator.clipboard.writeText(url);
     setCopiedToken(token);
+    notify.success("Link copiado.");
   };
 
-  const revocar = async (token: string) => {
+  const handleConfirmRevocar = async () => {
+    if (!tokenToRevoke) {
+      return;
+    }
     setErrorMessage(null);
     try {
-      await registroLinkService.revocar(token);
+      setIsRevoking(true);
+      await registroLinkService.revocar(tokenToRevoke);
+      setTokenToRevoke(null);
+      notify.success("Link revocado.");
       await cargar();
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
+    } finally {
+      setIsRevoking(false);
     }
   };
 
   return (
-    <div className="mt-4 rounded-lg border border-border bg-surface p-4">
+    <div className="mt-4 rounded-lg border border-separator bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 className="text-sm font-semibold text-textDark">Link de registro</h3>
-          <p className="text-sm text-neutral">Un solo uso, asociado a este tour. No reserva cupo hasta que el viajero lo complete.</p>
+          <h3 className="text-sm font-semibold text-content">Link de registro</h3>
+          <p className="text-sm text-content-secondary">
+            Un solo uso, asociado a este tour. No reserva cupo hasta que el viajero lo complete.
+          </p>
         </div>
-        <Button type="button" onClick={() => void generar()}>
+        <Button type="button" variant="secondary" onClick={() => void generar()}>
           Generar link
         </Button>
       </div>
       {errorMessage ? <AlertMessage type="error" message={errorMessage} className="mt-3" /> : null}
-      {advertencia ? <AlertMessage type="error" message={advertencia} className="mt-3" /> : null}
-      {isLoading ? <p className="mt-3 text-sm text-neutral">Cargando links...</p> : null}
+      {advertencia ? <AlertMessage type="warning" message={advertencia} className="mt-3" /> : null}
+      {isLoading ? <Spinner className="mt-3" label="Cargando links..." /> : null}
       {!isLoading && links.length === 0 ? (
-        <p className="mt-3 text-sm text-neutral">Todavía no hay links para este tour.</p>
+        <p className="mt-3 text-sm text-content-secondary">Todavía no hay links para este tour.</p>
       ) : null}
       <ul className="mt-3 space-y-2">
         {links.map((link) => (
-          <li key={link.token} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border px-3 py-2 text-sm">
+          <li
+            key={link.token}
+            className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-separator px-3 py-2 text-sm"
+          >
             <span>
               {etiquetaEstado(link.estado)} · vence {new Date(link.expiraEnIso).toLocaleString("es-SV")}
             </span>
@@ -112,7 +132,7 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
                 {copiedToken === link.token ? "Copiado" : "Copiar"}
               </Button>
               {link.estado === "pendiente" ? (
-                <Button type="button" variant="ghost" size="sm" onClick={() => void revocar(link.token)}>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setTokenToRevoke(link.token)}>
                   Revocar
                 </Button>
               ) : null}
@@ -120,6 +140,17 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
           </li>
         ))}
       </ul>
+      <ConfirmDialog
+        confirmLabel="Revocar link"
+        confirmingLabel="Revocando..."
+        isConfirming={isRevoking}
+        isDestructive
+        isOpen={Boolean(tokenToRevoke)}
+        message="El link dejará de funcionar de inmediato. Quien lo tenga no podrá completar el registro."
+        title="Revocar link de registro"
+        onCancel={() => setTokenToRevoke(null)}
+        onConfirm={() => void handleConfirmRevocar()}
+      />
     </div>
   );
 }

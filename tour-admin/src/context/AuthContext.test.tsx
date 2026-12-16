@@ -47,6 +47,17 @@ vi.mock("@/services/usuariosSistemaService", () => ({
   usuariosSistemaService: { registerLastAccess: vi.fn().mockResolvedValue(undefined) },
 }));
 
+vi.mock("@/services/rolesRepository", async () => {
+  const { getDefaultRoleById } = await import("@/domain/roles");
+  return {
+    rolesRepository: {
+      getByIdWithFallback: vi.fn().mockResolvedValue(getDefaultRoleById("admin")),
+      listAll: vi.fn().mockResolvedValue([]),
+      getById: vi.fn().mockResolvedValue(null),
+    },
+  };
+});
+
 import { AuthProvider } from "@/context/AuthContext";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { TopBar } from "@/components/layout/TopBar";
@@ -101,7 +112,12 @@ function getLoginButton(): HTMLButtonElement {
 function ProtectedShell() {
   return (
     <>
-      <TopBar isSidebarCollapsed={false} onOpenMobileMenu={() => undefined} onToggleSidebar={() => undefined} />
+      <TopBar
+        isMobileMenuOpen={false}
+        isSidebarCollapsed={false}
+        onOpenMobileMenu={() => undefined}
+        onToggleSidebar={() => undefined}
+      />
       <Outlet />
     </>
   );

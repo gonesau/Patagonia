@@ -1,11 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { Card } from "@/components/ui/Card";
 import { Table } from "@/components/ui/Table";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { getDashboardMetrics, type DashboardMetrics, type PeriodFilter } from "@/services/dashboardService";
+import type { DashboardMetrics, PeriodFilter } from "@/services/dashboardService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import { useAuth } from "@/hooks/useAuth";
+import { useDashboardQuery } from "@/hooks/queries/useDashboardQuery";
 import { AlertTriangle, CalendarDays, HandCoins, Route, TrendingUp, Users } from "lucide-react";
 
 // Layout helpers
@@ -28,7 +29,7 @@ import { ToursEstadoMesChart } from "./components/ToursEstadoMesChart";
 // ─── Skeleton ─────────────────────────────────────────────────────────────────
 
 function SkeletonBlock({ h = "h-48" }: { h?: string }) {
-  return <div className={`animate-pulse rounded-xl bg-border/50 ${h}`} />;
+  return <div className={`animate-pulse rounded-xl bg-separator/50 ${h}`} />;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -57,82 +58,61 @@ const EMPTY_METRICS: DashboardMetrics = {
 
 export function DashboardPage() {
   const { profile } = useAuth();
-  const [metrics, setMetrics] = useState<DashboardMetrics>(EMPTY_METRICS);
-  const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [period, setPeriod] = useState<PeriodFilter>("year");
-
-  useEffect(() => {
-    if (!profile) return;
-    let cancelled = false;
-
-    const load = async () => {
-      try {
-        setLoading(true);
-        setErrorMessage(null);
-        const data = await getDashboardMetrics({ rol: profile.rol, guiaId: profile.guiaId }, period);
-        if (!cancelled) setMetrics(data);
-      } catch (error) {
-        if (!cancelled) setErrorMessage(toServiceErrorMessage(error));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    };
-
-    void load();
-    return () => {
-      cancelled = true;
-    };
-  }, [profile, period]);
+  const dashboardQuery = useDashboardQuery(profile, period);
+  const metrics: DashboardMetrics = dashboardQuery.data ?? EMPTY_METRICS;
+  const loading = dashboardQuery.isLoading || (dashboardQuery.isFetching && !dashboardQuery.data);
+  const errorMessage = dashboardQuery.error ? toServiceErrorMessage(dashboardQuery.error) : null;
 
   return (
     <>
       <PageHeader
-        title="Dashboard"
-        description="Panorama general de la operación — tours, ingresos, guías y vagos."
+        title="Hoy"
+        description="Tours, ingresos, guías y vagos."
       />
 
       {/* ── Alertas ──────────────────────────────────────────────────────── */}
-      {errorMessage ? <p className="mb-4 text-sm text-danger">{errorMessage}</p> : null}
+      {errorMessage ? <p className="mb-4 text-sm text-signal-danger">{errorMessage}</p> : null}
       {metrics.hasRestrictedMetrics ? (
-        <p className="mb-4 text-sm text-neutral">
+        <p className="mb-4 text-sm text-content-secondary">
           Algunas métricas requieren permisos de administrador y no están disponibles para esta sesión.
         </p>
       ) : null}
 
       {metrics.alerts.length > 0 ? (
         <div className="mb-5 space-y-2">
-          {metrics.alerts.map((alert) => (
-            <div
-              key={alert.id}
-              className={`flex gap-3 rounded-lg border p-3 text-sm ${
-                alert.nivel === "critico"
-                  ? "border-danger/40 bg-danger/10 text-textDark"
-                  : "border-amber-500/40 bg-amber-500/10 text-textDark"
-              }`}
-            >
-              <AlertTriangle
-                size={18}
-                strokeWidth={1.8}
-                className={alert.nivel === "critico" ? "shrink-0 text-danger" : "shrink-0 text-amber-700"}
-              />
-              <div>
-                <p className="font-medium">{alert.titulo}</p>
-                <p className="text-neutral">{alert.detalle}</p>
+          {metrics.alerts.map((alert) => {
+            const isCritico = alert.nivel === "critico";
+            return (
+              <div
+                key={alert.id}
+                role="status"
+                className={`flex gap-3 rounded-lg border p-3 text-sm ${
+                  isCritico
+                    ? "border-signal-danger/40 bg-signal-danger/10 text-content"
+                    : "border-signal-warning-fill/50 bg-signal-warning-fill/15 text-content"
+                }`}
+              >
+                <AlertTriangle
+                  aria-hidden="true"
+                  size={18}
+                  strokeWidth={1.8}
+                  className={isCritico ? "shrink-0 text-signal-danger" : "shrink-0 text-signal-warning"}
+                />
+                <div>
+                  <p className={`text-xs font-semibold uppercase tracking-wide ${isCritico ? "text-signal-danger" : "text-signal-warning"}`}>
+                    {isCritico ? "Crítico" : "Aviso"}
+                  </p>
+                  <p className="font-medium">{alert.titulo}</p>
+                  <p className="text-content-secondary">{alert.detalle}</p>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : null}
 
-      {/* ── Filtro de período ─────────────────────────────────────────────── */}
-      <div className="mb-5 flex items-center justify-between gap-3 flex-wrap">
-        <p className="text-xs text-neutral">Todos los gráficos reflejan el período seleccionado</p>
-        <FilterBar value={period} onChange={setPeriod} />
-      </div>
-
-      {/* ── KPIs ─────────────────────────────────────────────────────────── */}
-      <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-10 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           icon={<CalendarDays size={16} strokeWidth={1.8} />}
           label="Tours próximos (30 días)"
@@ -155,11 +135,26 @@ export function DashboardPage() {
         />
       </div>
 
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-t border-separator pt-6">
+        <p className="text-xs text-content-secondary">Los gráficos reflejan el período seleccionado. Los indicadores de arriba tienen su propia ventana.</p>
+        <FilterBar value={period} onChange={setPeriod} />
+      </div>
+
       {/* ── Ingresos mensuales — ancho completo ──────────────────────────── */}
       {loading ? (
         <SkeletonBlock h="h-64 mb-6" />
       ) : (
-        <ChartCard title="Ingresos mensuales" className="mb-6">
+        <ChartCard
+          title="Ingresos mensuales"
+          className="mb-6"
+          table={{
+            headers: ["Mes", "Ingresos"],
+            rows: metrics.charts.ingresosMensuales.map((item) => ({
+              key: item.mes,
+              cells: [item.mes, `$${item.valor.toFixed(2)}`],
+            })),
+          }}
+        >
           <IngresosAreaChart data={metrics.charts.ingresosMensuales} />
         </ChartCard>
       )}
@@ -173,10 +168,28 @@ export function DashboardPage() {
           </>
         ) : (
           <>
-            <ChartCard title="Distribución por estado">
+            <ChartCard
+              title="Distribución por estado"
+              table={{
+                headers: ["Estado", "Cantidad"],
+                rows: metrics.charts.toursPorEstado.map((item) => ({
+                  key: item.nombre,
+                  cells: [item.nombre, item.valor],
+                })),
+              }}
+            >
               <EstadosDonutChart data={metrics.charts.toursPorEstado} />
             </ChartCard>
-            <ChartCard title="Tasa de ocupación — tours próximos">
+            <ChartCard
+              title="Tasa de ocupación — tours próximos"
+              table={{
+                headers: ["Tour", "Ocupación"],
+                rows: metrics.charts.ocupacionTours.map((item) => ({
+                  key: item.nombre,
+                  cells: [item.nombre, `${item.porcentaje}%`],
+                })),
+              }}
+            >
               <OcupacionBarChart data={metrics.charts.ocupacionTours} />
             </ChartCard>
           </>
@@ -192,10 +205,28 @@ export function DashboardPage() {
           </>
         ) : (
           <>
-            <ChartCard title="Estado de pagos">
+            <ChartCard
+              title="Estado de pagos"
+              table={{
+                headers: ["Estado", "Cantidad"],
+                rows: metrics.charts.estadosPago.map((item) => ({
+                  key: item.nombre,
+                  cells: [item.nombre, item.valor],
+                })),
+              }}
+            >
               <PagosEstadoDonut data={metrics.charts.estadosPago} />
             </ChartCard>
-            <ChartCard title="Ingresos vs. Gastos operativos">
+            <ChartCard
+              title="Ingresos vs. Gastos operativos"
+              table={{
+                headers: ["Mes", "Ingresos", "Gastos"],
+                rows: metrics.charts.ingresosVsGastos.map((item) => ({
+                  key: item.mes,
+                  cells: [item.mes, `$${item.ingresos.toFixed(2)}`, `$${item.gastos.toFixed(2)}`],
+                })),
+              }}
+            >
               <IngresosGastosChart data={metrics.charts.ingresosVsGastos} />
             </ChartCard>
           </>
@@ -211,10 +242,28 @@ export function DashboardPage() {
           </>
         ) : (
           <>
-            <ChartCard title="Tours por dificultad">
+            <ChartCard
+              title="Tours por dificultad"
+              table={{
+                headers: ["Dificultad", "Tours"],
+                rows: metrics.charts.toursPorDificultad.map((item) => ({
+                  key: item.nombre,
+                  cells: [item.nombre, item.valor],
+                })),
+              }}
+            >
               <DificultadBarChart data={metrics.charts.toursPorDificultad} />
             </ChartCard>
-            <ChartCard title="Método de pago más usado">
+            <ChartCard
+              title="Método de pago más usado"
+              table={{
+                headers: ["Método", "Cantidad"],
+                rows: metrics.charts.metodosPago.map((item) => ({
+                  key: item.nombre,
+                  cells: [item.nombre, item.valor],
+                })),
+              }}
+            >
               <MetodoPagoDonut data={metrics.charts.metodosPago} />
             </ChartCard>
           </>
@@ -230,10 +279,36 @@ export function DashboardPage() {
           </>
         ) : (
           <>
-            <ChartCard title="Nuevos vagos por mes">
+            <ChartCard
+              title="Nuevos vagos por mes"
+              table={
+                metrics.charts.nuevosVagosMensuales
+                  ? {
+                      headers: ["Mes", "Nuevos vagos"],
+                      rows: metrics.charts.nuevosVagosMensuales.map((item) => ({
+                        key: item.mes,
+                        cells: [item.mes, item.valor],
+                      })),
+                    }
+                  : undefined
+              }
+            >
               <NuevosVagosChart data={metrics.charts.nuevosVagosMensuales} />
             </ChartCard>
-            <ChartCard title="Carga de tours por guía">
+            <ChartCard
+              title="Carga de tours por guía"
+              table={
+                metrics.charts.toursPorGuia
+                  ? {
+                      headers: ["Guía", "Tours"],
+                      rows: metrics.charts.toursPorGuia.map((item) => ({
+                        key: item.nombre,
+                        cells: [item.nombre, item.tours],
+                      })),
+                    }
+                  : undefined
+              }
+            >
               <ToursPorGuiaChart data={metrics.charts.toursPorGuia} />
             </ChartCard>
           </>
@@ -244,7 +319,17 @@ export function DashboardPage() {
       {loading ? (
         <SkeletonBlock h="h-64 mb-6" />
       ) : (
-        <ChartCard title="Tours realizados vs. cancelados por mes" className="mb-6">
+        <ChartCard
+          title="Tours realizados vs. cancelados por mes"
+          className="mb-6"
+          table={{
+            headers: ["Mes", "Realizados", "Cancelados"],
+            rows: metrics.charts.toursEstadoPorMes.map((item) => ({
+              key: item.mes,
+              cells: [item.mes, item.realizados, item.cancelados],
+            })),
+          }}
+        >
           <ToursEstadoMesChart data={metrics.charts.toursEstadoPorMes} />
         </ChartCard>
       )}
@@ -252,17 +337,17 @@ export function DashboardPage() {
       {/* ── Tabla próximos tours ─────────────────────────────────────────── */}
       {!loading && metrics.upcomingTours.length > 0 ? (
         <Card>
-          <div className="mb-1 flex items-center gap-2 text-neutral">
-            <TrendingUp size={15} strokeWidth={1.8} />
+          <div className="mb-1 flex items-center gap-2 text-content-secondary">
+            <TrendingUp aria-hidden="true" size={16} strokeWidth={1.8} />
             <h2 className="font-heading text-sm font-semibold uppercase tracking-wide">Próximos tours (30 días)</h2>
           </div>
-          <p className="mb-4 text-xs text-neutral">Cupos y estado de cada tour que inicia en los próximos 30 días.</p>
+          <p className="mb-4 text-xs text-content-secondary">Cupos y estado de cada tour que inicia en los próximos 30 días.</p>
           <Table
             emptyMessage="No hay tours programados en los próximos 30 días."
             headers={["Tour", "Fecha inicio", "Estado", "Cupos", "Ocupación", ""]}
             rows={metrics.upcomingTours.map((row) => {
               const pct = row.cupoMaximo > 0 ? Math.round((row.inscritosActivos / row.cupoMaximo) * 100) : 0;
-              const pctColor = pct >= 90 ? "text-danger" : pct >= 70 ? "text-warning" : "text-primary";
+              const pctColor = pct >= 90 ? "text-signal-danger" : pct >= 70 ? "text-signal-warning" : "text-accent";
               return {
                 key: row.id,
                 cells: [
@@ -277,7 +362,7 @@ export function DashboardPage() {
                   </span>,
                   <Link
                     key={`link-${row.id}`}
-                    className="text-primary underline hover:no-underline"
+                    className="text-accent underline hover:no-underline"
                     to={`/tours?tour=${row.id}`}
                   >
                     Ver

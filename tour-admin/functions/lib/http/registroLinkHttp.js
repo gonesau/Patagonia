@@ -8,14 +8,10 @@ const https_1 = require("firebase-functions/v2/https");
 const registroLinkCore_js_1 = require("../registro/registroLinkCore.js");
 const registroIdentidad_js_1 = require("../domain/registroIdentidad.js");
 const intentos = new Map();
-function exigirAdmin(request) {
-    if (!request.auth) {
-        throw new https_1.HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-    }
-    if (request.auth.token.rol !== "admin") {
-        throw new https_1.HttpsError("permission-denied", "No tienes permisos para esta acción.");
-    }
-    return request.auth.uid;
+async function exigirAdmin(request) {
+    const { assertCallablePermission } = await import("../shared/authorization.js");
+    const { uid } = await assertCallablePermission(request, "tours", "update");
+    return uid;
 }
 function aHttpsError(error) {
     if (error instanceof https_1.HttpsError) {

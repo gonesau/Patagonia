@@ -13,27 +13,58 @@ service cloud.firestore {
       return get(userDocPath());
     }
 
-    function hasActiveRole(role) {
-      return isAuth()
-        && exists(userDocPath())
-        && userDoc().data.activo == true
-        && userDoc().data.rol == role;
+    function isActiveUser() {
+      return isAuth() && exists(userDocPath()) && userDoc().data.activo == true;
+    }
+
+    function userRoleId() {
+      return isActiveUser() ? userDoc().data.rol : null;
+    }
+
+    function roleDocPath() {
+      return /databases/$(database)/documents/roles/$(userRoleId());
+    }
+
+    function hasRoleDoc() {
+      return isActiveUser() && userRoleId() != null && exists(roleDocPath());
+    }
+
+    function roleDoc() {
+      return get(roleDocPath());
+    }
+
+    function legacyRole(role) {
+      return isActiveUser() && userDoc().data.rol == role;
+    }
+
+    function hasPerm(resource, action) {
+      return hasRoleDoc()
+        && roleDoc().data.activo != false
+        && roleDoc().data.permisos[resource][action] == true
+        && (action == 'view' || roleDoc().data.permisos[resource].view == true);
+    }
+
+    // Fallback while roles/{id} is not seeded yet.
+    function hasPermOrLegacyAdmin(resource, action) {
+      return hasPerm(resource, action)
+        || (legacyRole('admin') && !exists(roleDocPath()));
     }
 
     function isAdmin() {
-      return hasActiveRole('admin');
+      return hasPermOrLegacyAdmin('administracion', 'view') || legacyRole('admin');
     }
 
     function isGuia() {
-      return hasActiveRole('guia');
+      return (hasRoleDoc() && roleDoc().data.restringeToursAsignados == true)
+        || legacyRole('guia');
     }
 
     function isOperador() {
-      return hasActiveRole('operador');
-    }
-
-    function isActiveUser() {
-      return isAuth() && exists(userDocPath()) && userDoc().data.activo == true;
+      return legacyRole('operador')
+        || (hasRoleDoc()
+          && roleDoc().data.restringeToursAsignados != true
+          && hasPerm('tours', 'view')
+          && !hasPerm('administracion', 'view'));
     }
 
     function userGuiaId() {
@@ -51,112 +82,156 @@ service cloud.firestore {
       return /databases/$(database)/documents/tours/$(tourId);
     }
 
+    match /roles/{roleId} {
+      allow read: if isActiveUser();
+      allow write: if false;
+    }
+
     match /vagos/{vagoId} {
-      allow read, write: if isAdmin() || isGuia();
+      allow read: if hasPermOrLegacyAdmin('vagos', 'view');
+      allow create: if hasPermOrLegacyAdmin('vagos', 'create');
+      allow update: if hasPermOrLegacyAdmin('vagos', 'update');
+      allow delete: if hasPermOrLegacyAdmin('vagos', 'delete');
     }
 
     match /tour_plantillas/{plantillaId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('plantillas', 'view');
+      allow create: if hasPermOrLegacyAdmin('plantillas', 'create');
+      allow update: if hasPermOrLegacyAdmin('plantillas', 'update');
+      allow delete: if hasPermOrLegacyAdmin('plantillas', 'delete');
     }
 
     match /tours/{tourId} {
-      allow read: if isAdmin() || isOperador() || isTourAssignedToGuia(resource.data);
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('tours', 'view')
+        || isOperador()
+        || isTourAssignedToGuia(resource.data);
+      allow create: if hasPermOrLegacyAdmin('tours', 'create');
+      allow update: if hasPermOrLegacyAdmin('tours', 'update');
+      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
 
       match /inscripciones/{inscripcionId} {
-        allow read: if isAdmin() || isOperador() || isTourAssignedToGuia(get(tourDocPath(tourId)).data);
-        allow write: if isAdmin();
+        allow read: if hasPermOrLegacyAdmin('tours', 'view')
+          || isOperador()
+          || isTourAssignedToGuia(get(tourDocPath(tourId)).data);
+        allow create: if hasPermOrLegacyAdmin('tours', 'create') || hasPermOrLegacyAdmin('tours', 'update');
+        allow update: if hasPermOrLegacyAdmin('tours', 'update');
+        allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
       }
 
       match /compras/{compraId} {
-        allow read: if isAdmin();
-        allow write: if isAdmin();
+        allow read: if hasPermOrLegacyAdmin('compras', 'view');
+        allow create: if hasPermOrLegacyAdmin('compras', 'create');
+        allow update: if hasPermOrLegacyAdmin('compras', 'update');
+        allow delete: if hasPermOrLegacyAdmin('compras', 'delete');
       }
     }
 
     match /guias/{guiaId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow create: if hasPermOrLegacyAdmin('guias', 'create');
+      allow update: if hasPermOrLegacyAdmin('guias', 'update');
+      allow delete: if hasPermOrLegacyAdmin('guias', 'delete');
       match /documentos/{docId} {
-        allow read: if isAdmin() || (isGuia() && userGuiaId() == guiaId);
-        allow write: if isAdmin();
+        allow read: if hasPermOrLegacyAdmin('guias', 'view') || (isGuia() && userGuiaId() == guiaId);
+        allow write: if hasPermOrLegacyAdmin('guias', 'update');
       }
     }
 
     match /transporte/{transporteId} {
-      allow read: if isActiveUser();
-      allow write: if isAdmin() || isGuia();
+      allow read: if isActiveUser() && (
+        hasPermOrLegacyAdmin('transporte', 'view') || isGuia() || isOperador() || isAdmin()
+      );
+      allow create: if hasPermOrLegacyAdmin('transporte', 'create');
+      allow update: if hasPermOrLegacyAdmin('transporte', 'update');
+      allow delete: if hasPermOrLegacyAdmin('transporte', 'delete');
     }
 
     match /compras/{compraId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('compras', 'view');
+      allow create: if hasPermOrLegacyAdmin('compras', 'create');
+      allow update: if hasPermOrLegacyAdmin('compras', 'update');
+      allow delete: if hasPermOrLegacyAdmin('compras', 'delete');
     }
 
     match /pagos/{pagoId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('tours', 'view') && (
+        hasRoleDoc() ? roleDoc().data.verFinanzas == true : legacyRole('admin')
+      );
+      allow create: if hasPermOrLegacyAdmin('tours', 'update');
+      allow update: if hasPermOrLegacyAdmin('tours', 'update');
+      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
     }
 
     match /devoluciones/{devolucionId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('tours', 'view') && (
+        hasRoleDoc() ? roleDoc().data.verFinanzas == true : legacyRole('admin')
+      );
+      allow create: if hasPermOrLegacyAdmin('tours', 'update');
+      allow update: if hasPermOrLegacyAdmin('tours', 'update');
+      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
     }
 
     match /usuarios_sistema/{userId} {
-      allow read: if isAdmin() || (isAuth() && request.auth.uid == userId);
-      allow create, delete: if isAdmin();
-      allow update: if isAdmin() || (
+      allow read: if hasPermOrLegacyAdmin('usuarios', 'view') || (isAuth() && request.auth.uid == userId);
+      allow create: if false; // solo Admin SDK / createSystemUser
+      allow delete: if false; // soft-delete vía update controlado
+      allow update: if (
         isAuth()
         && request.auth.uid == userId
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoAcceso', 'actualizadoEn'])
+      ) || (
+        hasPermOrLegacyAdmin('usuarios', 'update')
+        && request.auth.uid != userId
+        && (
+          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rol'])
+          || hasPermOrLegacyAdmin('roles', 'update')
+        )
       );
     }
 
     match /categoriasCompra/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /tiposVehiculo/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /relacionesEmergencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /metodosPago/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /estadosGuia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /nivelesExperiencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /terrenos/{itemId} {
       allow read: if isActiveUser();
-      allow write: if isAdmin();
+      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
     }
 
     match /notificaciones/{notifId} {
-      allow read: if isAdmin() || (isGuia() && resource.data.tourId != null && exists(tourDocPath(resource.data.tourId)) && isTourAssignedToGuia(get(tourDocPath(resource.data.tourId)).data));
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('tours', 'view') || (isGuia() && resource.data.tourId != null && exists(tourDocPath(resource.data.tourId)) && isTourAssignedToGuia(get(tourDocPath(resource.data.tourId)).data));
+      allow write: if hasPermOrLegacyAdmin('tours', 'update');
     }
 
     match /configuracion/{docId} {
-      allow read: if isAdmin();
-      allow write: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('configuracion', 'view');
+      allow write: if hasPermOrLegacyAdmin('configuracion', 'update');
     }
 
     match /registro_links/{linkId} {
@@ -164,12 +239,12 @@ service cloud.firestore {
     }
 
     match /backups/{backupId} {
-      allow read: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('backup', 'view');
       allow write: if false;
     }
 
     match /auditoria/{logId} {
-      allow read: if isAdmin();
+      allow read: if hasPermOrLegacyAdmin('administracion', 'view');
       allow create: if isActiveUser() && request.resource.data.usuarioId == request.auth.uid;
       allow update, delete: if false;
     }

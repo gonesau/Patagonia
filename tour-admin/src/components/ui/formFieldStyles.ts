@@ -13,7 +13,7 @@ export function fieldBorderClass(hasError: boolean): string {
 }
 
 export function buildFieldA11yIds(fieldId: string, hint?: string, error?: string): FormFieldA11yIds {
-  const hintId = hint && !error ? `${fieldId}-hint` : undefined;
+  const hintId = hint ? `${fieldId}-hint` : undefined;
   const errorId = error ? `${fieldId}-error` : undefined;
   const describedBy = [hintId, errorId].filter(Boolean).join(" ") || undefined;
   return { hintId, errorId, describedBy };

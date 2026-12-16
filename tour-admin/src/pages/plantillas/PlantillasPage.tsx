@@ -1,44 +1,45 @@
 import { deleteField } from "firebase/firestore";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { History } from "lucide-react";
 import { useForm, useWatch, type Resolver } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
-import { Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
-import { Modal } from "@/components/ui/Modal";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Spinner } from "@/components/ui/Spinner";
 import { Table } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
 import { useAuth } from "@/hooks/useAuth";
+import { invalidatePlantillasQueries } from "@/hooks/queries/invalidateEntityQueries";
+import { usePlantillasQuery, useTerrenosActivosQuery } from "@/hooks/queries/useCatalogQueries";
 import { plantillasService } from "@/services/plantillasService";
-import { softDeleteService } from "@/services/softDeleteService";
-import { terrenosService } from "@/services/terrenosService";
+import { softDeleteWithUndo } from "@/services/softDeleteFeedback";
+import { notify } from "@/services/notify";
 import { toursService } from "@/services/toursService";
 import { calculateTourMargin } from "@/utils/financiero.utils";
 import { pagosService } from "@/services/pagosService";
 import { devolucionesService } from "@/services/devolucionesService";
 import { calcularNetoCaja } from "@/domain/ledgerInscripcion";
 import { comprasService } from "@/services/comprasService";
-import { inscripcionesService } from "@/services/inscripcionesService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
-import { ItinerarioTipoEditor } from "@/components/forms/ItinerarioTipoEditor";
+import { resolveInscritosActivos } from "@/utils/inscritosActivos";
 import {
   createEmptyItinerarioTipoItem,
-  formatItinerarioTipoForDetailView,
   normalizeItinerarioTipoFromFirestore,
   resolveItinerarioTipoForPersist,
 } from "@/utils/itinerarioTipo.utils";
 import { plantillaFormSchema, type PlantillaFormValues } from "@/utils/validaciones";
 import {
-  OPCIONES_DIFICULTAD_PLANTILLA,
   calcularDificultadSugerida,
   normalizarDificultadDesdeTexto,
   obtenerEtiquetaDificultad,
 } from "@/utils/dificultad";
-import { OPCIONES_CATEGORIA_TOUR, isTourCategoriaValue, obtenerEtiquetaCategoria } from "@/utils/tourCategoria";
-import type { Terreno } from "@/types/terreno.types";
+import { isTourCategoriaValue, obtenerEtiquetaCategoria } from "@/utils/tourCategoria";
 import type { TourCategoria, TourDificultad, TourPlantilla } from "@/types/tour.types";
+import { PlantillaDetailModal } from "./components/PlantillaDetailModal";
+import { PlantillaFormModal } from "./components/PlantillaFormModal";
+import { PlantillaHistorialModal } from "./components/PlantillaHistorialModal";
 
 const defaultValues: PlantillaFormValues = {
   nombre: "",
@@ -64,10 +65,18 @@ const defaultValues: PlantillaFormValues = {
 
 export function PlantillasPage() {
   const { profile } = useAuth();
-  const [plantillas, setPlantillas] = useState<TourPlantilla[]>([]);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [terrenos, setTerrenos] = useState<Terreno[]>([]);
+  const plantillasQuery = usePlantillasQuery();
+  const terrenosQuery = useTerrenosActivosQuery();
+  const plantillas = plantillasQuery.data ?? [];
+  const terrenos = useMemo(() => terrenosQuery.data ?? [], [terrenosQuery.data]);
+  const isLoading = plantillasQuery.isLoading || terrenosQuery.isLoading;
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
+  const queryErrorMessage =
+    plantillasQuery.error || terrenosQuery.error
+      ? toServiceErrorMessage(plantillasQuery.error ?? terrenosQuery.error)
+      : null;
+  const errorMessage = actionErrorMessage ?? queryErrorMessage;
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [selectedPlantilla, setSelectedPlantilla] = useState<TourPlantilla | null>(null);
   const [plantillaDetail, setPlantillaDetail] = useState<TourPlantilla | null>(null);
   const [plantillaToDelete, setPlantillaToDelete] = useState<TourPlantilla | null>(null);
@@ -81,21 +90,6 @@ export function PlantillasPage() {
     mode: "onBlur",
     reValidateMode: "onChange",
   });
-
-  const loadPlantillas = async () => {
-    try {
-      setErrorMessage(null);
-      setPlantillas(await plantillasService.list());
-    } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-    }
-  };
-
-  useEffect(() => {
-    void (async () => {
-      await Promise.all([loadPlantillas(), terrenosService.listActive().then(setTerrenos)]);
-    })();
-  }, []);
 
   const factoresPorTerrenoId = useMemo(
     () => Object.fromEntries(terrenos.map((terreno) => [terreno.id, terreno.factor])),
@@ -130,14 +124,12 @@ export function PlantillasPage() {
 
   const openCreateModal = () => {
     setSelectedPlantilla(null);
-    setSuccessMessage(null);
     form.reset(defaultValues);
     setIsFormModalOpen(true);
   };
 
   const openEditModal = (plantilla: TourPlantilla) => {
     setSelectedPlantilla(plantilla);
-    setSuccessMessage(null);
     const claveFormulario =
       normalizarDificultadDesdeTexto(String(plantilla.dificultad ?? "")) ??
       normalizarDificultadDesdeTexto(String(plantilla.dificultadId ?? "")) ??
@@ -195,9 +187,8 @@ export function PlantillasPage() {
 
   const onSubmit = form.handleSubmit(async (values) => {
     try {
-      setErrorMessage(null);
-      setSuccessMessage(null);
-      const dificultadSeleccionada = values.dificultad as TourDificultad;
+      setActionErrorMessage(null);
+        const dificultadSeleccionada = values.dificultad as TourDificultad;
       const { itinerarioTipo, itinerarioTipoLegacy, ...restValues } = values;
       const itinerarioPersistido = resolveItinerarioTipoForPersist(
         itinerarioTipo ?? [],
@@ -221,18 +212,18 @@ export function PlantillasPage() {
       }
       if (selectedPlantilla) {
         await plantillasService.update(selectedPlantilla.id, payload);
-        setSuccessMessage("Plantilla actualizada exitosamente.");
+        notify.success("Plantilla actualizada exitosamente.");
       } else {
         await plantillasService.create({
           ...payload,
           creadoPor: profile?.id ?? "sistema",
         } as Omit<TourPlantilla, "id" | "creadoEn">);
-        setSuccessMessage("Plantilla registrada exitosamente.");
+        notify.success("Plantilla registrada exitosamente.");
       }
       closeFormModal();
-      await loadPlantillas();
+      await invalidatePlantillasQueries();
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     }
   });
 
@@ -240,34 +231,35 @@ export function PlantillasPage() {
     setHistorialPlantilla(plantilla);
     setHistorialOcurrencias([]);
     setIsHistorialLoading(true);
-    setErrorMessage(null);
+    setActionErrorMessage(null);
     try {
       const ocurrencias = await toursService.listByPlantilla(plantilla.id, { includeInactive: true });
-      const rows: Array<[string, string, string, string, string]> = [];
-      for (const tour of ocurrencias) {
-        const [pagos, devoluciones, compras] = await Promise.all([
-          pagosService.listByTour(tour.id),
-          devolucionesService.listByTour(tour.id),
-          comprasService.listByTour(tour.id),
-        ]);
-        const ingresos = calcularNetoCaja(
-          pagos.reduce((t, p) => t + p.monto, 0),
-          devoluciones.reduce((t, item) => t + item.monto, 0),
-        );
-        const costoCompras = compras.reduce((t, c) => t + c.monto, 0);
-        const margin = calculateTourMargin(ingresos, tour.costoTransporte ?? 0, costoCompras, tour.costosExtras ?? 0);
-        const inscritos = String(await inscripcionesService.countActivas(tour.id));
-        rows.push([
-          new Date(tour.fechaInicio).toLocaleDateString("es-SV"),
-          tour.estado,
-          inscritos,
-          ingresos.toFixed(2),
-          margin.margenGanancia.toFixed(2),
-        ]);
-      }
+      const rows = await Promise.all(
+        ocurrencias.map(async (tour) => {
+          const [pagos, devoluciones, compras, inscritos] = await Promise.all([
+            pagosService.listByTour(tour.id),
+            devolucionesService.listByTour(tour.id),
+            comprasService.listByTour(tour.id),
+            resolveInscritosActivos(tour),
+          ]);
+          const ingresos = calcularNetoCaja(
+            pagos.reduce((t, p) => t + p.monto, 0),
+            devoluciones.reduce((t, item) => t + item.monto, 0),
+          );
+          const costoCompras = compras.reduce((t, c) => t + c.monto, 0);
+          const margin = calculateTourMargin(ingresos, tour.costoTransporte ?? 0, costoCompras, tour.costosExtras ?? 0);
+          return [
+            new Date(tour.fechaInicio).toLocaleDateString("es-SV"),
+            tour.estado,
+            String(inscritos),
+            ingresos.toFixed(2),
+            margin.margenGanancia.toFixed(2),
+          ] as [string, string, string, string, string];
+        }),
+      );
       setHistorialOcurrencias(rows);
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     } finally {
       setIsHistorialLoading(false);
     }
@@ -279,16 +271,24 @@ export function PlantillasPage() {
     }
 
     try {
-      setErrorMessage(null);
-      await softDeleteService.softDelete("tour_plantillas", plantillaToDelete.id, {
-        usuarioId: profile?.id ?? "sistema",
-        usuarioEmail: profile?.email ?? "",
-      });
+      setIsDeleting(true);
+      setActionErrorMessage(null);
+      const deleted = plantillaToDelete;
       setPlantillaToDelete(null);
-      setSuccessMessage("Plantilla eliminada del listado activo.");
-      await loadPlantillas();
+      await softDeleteWithUndo({
+        collection: "tour_plantillas",
+        docId: deleted.id,
+        context: {
+          usuarioId: profile?.id ?? "sistema",
+          usuarioEmail: profile?.email ?? "",
+        },
+        successMessage: "Plantilla eliminada del listado activo.",
+        onAfterChange: invalidatePlantillasQueries,
+      });
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -300,8 +300,8 @@ export function PlantillasPage() {
           <h3 className="font-heading text-lg">Listado de plantillas</h3>
           <Button onClick={openCreateModal}>Agregar plantilla</Button>
         </div>
-        {errorMessage ? <p className="mb-3 text-sm text-danger">{errorMessage}</p> : null}
-        {successMessage ? <p className="mb-3 text-sm text-success">{successMessage}</p> : null}
+        {errorMessage && !isFormModalOpen ? <p className="mb-3 text-sm text-signal-danger">{errorMessage}</p> : null}
+        {isLoading ? <Spinner className="mb-3" label="Cargando plantillas..." /> : null}
         <Table
           emptyMessage="No hay plantillas registradas."
           headers={["Nombre", "Categoría", "Dificultad", "Distancia y Tiempo", "Precio base", "Estado", "Acciones"]}
@@ -329,310 +329,48 @@ export function PlantillasPage() {
               item.activa ? "Activa" : "Inactiva",
               <div key={`act-${item.id}`} className="flex flex-wrap items-center gap-1">
                 <Button size="icon" type="button" variant="ghost" title="Ocurrencias" onClick={() => void openHistorialPlantilla(item)}>
-                  <History className="h-4 w-4" />
+                  <History aria-hidden="true" size={16} strokeWidth={1.8} />
                 </Button>
-                <TableActions onDelete={() => setPlantillaToDelete(item)} onEdit={() => openEditModal(item)} onView={() => setPlantillaDetail(item)} />
+                <TableActions
+                  deleteLabel="Desactivar"
+                  onDelete={() => setPlantillaToDelete(item)}
+                  onEdit={() => openEditModal(item)}
+                  onView={() => setPlantillaDetail(item)}
+                />
               </div>,
             ],
           }))}
         />
       </Card>
-      <Modal
+      <PlantillaFormModal
         isOpen={isFormModalOpen}
+        isEditing={Boolean(selectedPlantilla)}
+        form={form}
+        terrenos={terrenos}
+        sugerenciaDificultad={sugerenciaDificultad}
+        errorMessage={isFormModalOpen ? errorMessage : null}
+        onAplicarSugerencia={aplicarSugerencia}
         onClose={closeFormModal}
-        size="lg"
-        fullScreenOnMobile
-        title={selectedPlantilla ? "Editar plantilla" : "Agregar plantilla"}
-      >
-        <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
-          <Input label="Nombre" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
-          <label className="flex flex-col gap-1 text-sm">
-            <span>Descripción</span>
-            <textarea className="min-h-28 rounded-md border border-border px-3 py-2" {...form.register("descripcion")} />
-            {form.formState.errors.descripcion?.message ? (
-              <span className="text-danger">{form.formState.errors.descripcion.message}</span>
-            ) : null}
-          </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span>Categoría</span>
-            <select
-              className="rounded-md border border-border px-3 py-2"
-              value={form.watch("categoria") ?? ""}
-              onChange={(event) => {
-                form.setValue("categoria", event.target.value, { shouldDirty: true, shouldValidate: true });
-              }}
-            >
-              <option value="">Selecciona categoría</option>
-              {OPCIONES_CATEGORIA_TOUR.map((opcion) => (
-                <option key={opcion.clave} value={opcion.clave}>
-                  {opcion.etiqueta}
-                </option>
-              ))}
-            </select>
-            {form.formState.errors.categoria?.message ? (
-              <span className="text-danger">{form.formState.errors.categoria.message}</span>
-            ) : null}
-          </label>
-          <div className="grid gap-3 md:grid-cols-2">
-            <Input
-              label="Distancia (km)"
-              type="number"
-              step="0.1"
-              {...form.register("distanciaKm", { valueAsNumber: true })}
-              error={form.formState.errors.distanciaKm?.message}
-            />
-            <Input label="Tiempo estimado" {...form.register("tiempoEstimado")} />
-            <Input
-              label="Elevación acumulada (m)"
-              type="number"
-              {...form.register("elevacionM", { valueAsNumber: true })}
-              error={form.formState.errors.elevacionM?.message}
-            />
-            <Input
-              label="Altura máxima (msnm)"
-              type="number"
-              {...form.register("alturaMaximaMsnm", { valueAsNumber: true })}
-              error={form.formState.errors.alturaMaximaMsnm?.message}
-            />
-            <Input
-              label="Precio base"
-              type="number"
-              {...form.register("precioBase", { valueAsNumber: true })}
-              error={form.formState.errors.precioBase?.message}
-            />
-            <fieldset className="md:col-span-2 rounded-md border border-border p-3">
-              <legend className="px-1 text-sm font-medium text-textDark">Tipo de terreno</legend>
-              <p className="mb-2 text-xs text-neutral">
-                Selecciona uno o varios terrenos; el sistema utilizará el factor más exigente para calcular la dificultad.
-              </p>
-              {terrenos.length === 0 ? (
-                <p className="text-xs text-neutral">No hay terrenos activos en el catálogo. Configúralos en Administración.</p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {terrenos.map((terreno) => (
-                    <label key={terreno.id} className="flex items-start gap-2 text-sm">
-                      <input
-                        type="checkbox"
-                        value={terreno.id}
-                        className="mt-1"
-                        {...form.register("terrenos")}
-                      />
-                      <span>
-                        <span className="font-medium">{terreno.nombre}</span>
-                        {terreno.descripcion ? (
-                          <span className="block text-xs text-neutral">{terreno.descripcion}</span>
-                        ) : null}
-                      </span>
-                    </label>
-                  ))}
-                </div>
-              )}
-            </fieldset>
-            <div className="md:col-span-2 rounded-md border border-dashed border-primary/40 bg-primary/5 p-3 text-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <p className="text-xs uppercase tracking-wide text-neutral">Clasificación sugerida automática</p>
-                  <p className="font-medium text-textDark">
-                    {obtenerEtiquetaDificultad(sugerenciaDificultad.dificultad)}{" "}
-                    <span className="text-xs text-neutral">(clave: {sugerenciaDificultad.dificultad})</span>
-                  </p>
-                  <p className="text-xs text-neutral">
-                    Puntaje: {sugerenciaDificultad.puntaje} · Factor terreno: {sugerenciaDificultad.factorTerrenoMax.toFixed(1)} · Bono altitud: +{sugerenciaDificultad.bonoAltitud}
-                  </p>
-                </div>
-                <Button type="button" variant="ghost" onClick={aplicarSugerencia}>
-                  Aplicar sugerencia
-                </Button>
-              </div>
-            </div>
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Dificultad final</span>
-              <select
-                className="rounded-md border border-border px-3 py-2"
-                value={form.watch("dificultad") ?? ""}
-                onChange={(event) => {
-                  const clave = event.target.value as TourDificultad | "";
-                  form.setValue("dificultad", clave, { shouldDirty: true, shouldValidate: true });
-                  form.setValue("dificultadId", clave, { shouldDirty: true });
-                }}
-              >
-                <option value="">Selecciona dificultad</option>
-                {OPCIONES_DIFICULTAD_PLANTILLA.map((opcion) => (
-                  <option key={opcion.clave} value={opcion.clave}>
-                    {opcion.etiqueta}
-                  </option>
-                ))}
-              </select>
-              {form.formState.errors.dificultad?.message ? (
-                <span className="text-danger">{form.formState.errors.dificultad.message}</span>
-              ) : null}
-            </label>
-            <Input label="Wikiloc (URL)" {...form.register("wikiloc")} />
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Equipo recomendado</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("equipoRecomendado")} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Qué llevar</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("queLlevar")} />
-            </label>
-            <ItinerarioTipoEditor
-              control={form.control}
-              disabled={form.formState.isSubmitting}
-              errors={form.formState.errors}
-              legacyText={form.watch("itinerarioTipoLegacy")}
-              register={form.register}
-            />
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Que incluimos</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("serviciosExtras")} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Política de cancelación</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("politicaCancelacion")} />
-            </label>
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" {...form.register("activa")} />
-            Plantilla activa
-          </label>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={closeFormModal}>
-              Cancelar
-            </Button>
-            <Button disabled={form.formState.isSubmitting} type="submit">
-              {form.formState.isSubmitting ? "Guardando..." : selectedPlantilla ? "Actualizar plantilla" : "Guardar plantilla"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-      <Modal
-        isOpen={Boolean(historialPlantilla)}
+        onSubmit={(event) => void onSubmit(event)}
+      />
+      <PlantillaHistorialModal
+        plantilla={historialPlantilla}
+        rows={historialOcurrencias}
+        isLoading={isHistorialLoading}
         onClose={() => setHistorialPlantilla(null)}
-        size="lg"
-        fullScreenOnMobile
-        title={historialPlantilla ? `Ocurrencias — ${historialPlantilla.nombre}` : "Historial"}
-      >
-        {isHistorialLoading ? <p className="text-sm text-neutral">Cargando...</p> : null}
-        <Table
-          emptyMessage="No hay ocurrencias para esta plantilla."
-          headers={["Fecha", "Estado", "Inscritos", "Ingresos", "Margen"]}
-          mobilePageSize={5}
-          rows={historialOcurrencias}
-        />
-      </Modal>
-      <Modal isOpen={Boolean(plantillaToDelete)} onClose={() => setPlantillaToDelete(null)} size="sm" title="Eliminar plantilla">
-        <p className="text-sm text-textDark">
-          Se marcará como inactiva la plantilla {plantillaToDelete?.nombre}. Los tours ya creados no se modificarán.
-        </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setPlantillaToDelete(null)}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={() => void handleDelete()}>
-            Eliminar
-          </Button>
-        </div>
-      </Modal>
-      <Modal isOpen={Boolean(plantillaDetail)} onClose={() => setPlantillaDetail(null)} size="md" title="Detalles de la plantilla">
-        {plantillaDetail ? (
-          <div className="grid gap-y-4 gap-x-6 sm:grid-cols-2 text-sm text-textDark max-h-[70vh] overflow-y-auto pr-2">
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Nombre</p>
-              <p>{plantillaDetail.nombre}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Descripción</p>
-              <p className="whitespace-pre-wrap">{plantillaDetail.descripcion}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Categoría</p>
-              <p>
-                {plantillaDetail.categoria && isTourCategoriaValue(plantillaDetail.categoria)
-                  ? obtenerEtiquetaCategoria(plantillaDetail.categoria)
-                  : "—"}
-              </p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Dificultad</p>
-              <p>
-                {(() => {
-                  const dif = normalizarDificultadDesdeTexto(String(plantillaDetail.dificultad));
-                  return dif ? obtenerEtiquetaDificultad(dif) : String(plantillaDetail.dificultad || "—");
-                })()}
-              </p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Precio Base</p>
-              <p>${plantillaDetail.precioBase?.toFixed(2)}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Distancia</p>
-              <p>{plantillaDetail.distanciaKm ? `${plantillaDetail.distanciaKm} km` : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Tiempo Estimado</p>
-              <p>{plantillaDetail.tiempoEstimado || "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Elevación</p>
-              <p>{plantillaDetail.elevacionM ? `${plantillaDetail.elevacionM} m` : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Altura Máxima</p>
-              <p>{plantillaDetail.alturaMaximaMsnm ? `${plantillaDetail.alturaMaximaMsnm} msnm` : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Estado</p>
-              <p>{plantillaDetail.activa ? "Activa" : "Inactiva"}</p>
-            </div>
-            {plantillaDetail.wikiloc ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Wikiloc</p>
-                <a href={plantillaDetail.wikiloc} target="_blank" rel="noreferrer" className="text-primary underline break-all">
-                  {plantillaDetail.wikiloc}
-                </a>
-              </div>
-            ) : null}
-            {plantillaDetail.equipoRecomendado ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Equipo Recomendado</p>
-                <p className="whitespace-pre-wrap">{plantillaDetail.equipoRecomendado}</p>
-              </div>
-            ) : null}
-            {plantillaDetail.queLlevar ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Qué llevar</p>
-                <p className="whitespace-pre-wrap">{plantillaDetail.queLlevar}</p>
-              </div>
-            ) : null}
-            {plantillaDetail.serviciosExtras ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Qué incluimos</p>
-                <p className="whitespace-pre-wrap">{plantillaDetail.serviciosExtras}</p>
-              </div>
-            ) : null}
-            {(() => {
-              const itinerarioDetalle = formatItinerarioTipoForDetailView(plantillaDetail.itinerarioTipo);
-              return itinerarioDetalle ? (
-                <div className="sm:col-span-2">
-                  <p className="font-semibold text-neutral">Itinerario Tipo</p>
-                  <p className="whitespace-pre-wrap">{itinerarioDetalle}</p>
-                </div>
-              ) : null;
-            })()}
-            {plantillaDetail.politicaCancelacion ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Política de cancelación</p>
-                <p className="whitespace-pre-wrap">{plantillaDetail.politicaCancelacion}</p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="mt-6 flex justify-end">
-          <Button variant="ghost" onClick={() => setPlantillaDetail(null)}>Cerrar</Button>
-        </div>
-      </Modal>
+      />
+      <ConfirmDialog
+        confirmLabel="Desactivar"
+        confirmingLabel="Desactivando..."
+        isConfirming={isDeleting}
+        isDestructive
+        isOpen={Boolean(plantillaToDelete)}
+        message={`Se marcará como inactiva la plantilla "${plantillaToDelete?.nombre ?? ""}". Las ocurrencias existentes se conservarán.`}
+        title="Desactivar plantilla"
+        onCancel={() => setPlantillaToDelete(null)}
+        onConfirm={() => void handleDelete()}
+      />
+      <PlantillaDetailModal plantilla={plantillaDetail} onClose={() => setPlantillaDetail(null)} />
     </>
   );
 }

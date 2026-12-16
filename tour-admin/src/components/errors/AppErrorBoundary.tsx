@@ -30,9 +30,9 @@ export class AppErrorBoundary extends Component<AppErrorBoundaryProps, AppErrorB
   render() {
     if (this.state.hasError) {
       return (
-        <div className="mx-auto mt-10 max-w-lg rounded-md border border-border bg-white p-6 text-center shadow-sm">
-          <h2 className="mb-2 font-heading text-xl text-textDark">Ocurrió un error inesperado</h2>
-          <p className="mb-4 text-sm text-neutral">La aplicación se recuperará al recargar la página.</p>
+        <div className="mx-auto mt-10 max-w-lg rounded-md border border-separator bg-card p-6 text-center shadow-sm">
+          <h2 className="mb-2 font-heading text-xl text-content">Ocurrió un error inesperado</h2>
+          <p className="mb-4 text-sm text-content-secondary">La aplicación se recuperará al recargar la página.</p>
           <Button onClick={this.handleReset}>Recargar</Button>
         </div>
       );

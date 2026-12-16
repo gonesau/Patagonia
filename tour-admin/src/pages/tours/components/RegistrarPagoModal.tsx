@@ -7,6 +7,7 @@ import { Select } from "@/components/ui/Select";
 import { Textarea } from "@/components/ui/Textarea";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
+import type { SubmitResult } from "@/types/submitResult.types";
 
 export interface RegistrarPagoModalSubmitPayload {
   inscripcionId: string;
@@ -23,7 +24,7 @@ interface RegistrarPagoModalProps {
   paymentMethods: MetodoPagoCatalogo[];
   isSubmitting: boolean;
   onClose: () => void;
-  onSubmit: (payload: RegistrarPagoModalSubmitPayload) => Promise<boolean>;
+  onSubmit: (payload: RegistrarPagoModalSubmitPayload) => Promise<SubmitResult>;
 }
 
 type RegistrarPagoContentProps = Omit<RegistrarPagoModalProps, "isOpen" | "inscripcion"> & {
@@ -60,7 +61,7 @@ function RegistrarPagoContent({ inscripcion, paymentMethods, isSubmitting, onClo
       return;
     }
     const metodoSeleccionado = paymentMethods.find((item) => item.id === metodoPagoId);
-    const success = await onSubmit({
+    const result = await onSubmit({
       inscripcionId: inscripcion.id,
       monto,
       metodoPagoId,
@@ -68,9 +69,11 @@ function RegistrarPagoContent({ inscripcion, paymentMethods, isSubmitting, onClo
       comprobantes,
       notas: notas.trim() ? notas.trim() : undefined,
     });
-    if (success) {
-      onClose();
+    if (!result.ok) {
+      setLocalError(result.errorMessage);
+      return;
     }
+    onClose();
   };
 
   const contacto = [inscripcion.vagoTelefono, inscripcion.vagoEmail].filter(Boolean).join(" · ") || "—";

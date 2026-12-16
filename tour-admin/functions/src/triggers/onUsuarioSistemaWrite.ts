@@ -3,14 +3,6 @@ import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { getAuth } from "firebase-admin/auth";
 import "../shared/firebaseAdmin";
 
-type RolUsuario = "admin" | "guia" | "operador";
-
-const ROLES_PERMITIDOS: ReadonlySet<RolUsuario> = new Set(["admin", "guia", "operador"]);
-
-function esRolValido(valor: unknown): valor is RolUsuario {
-  return typeof valor === "string" && ROLES_PERMITIDOS.has(valor as RolUsuario);
-}
-
 export const onUsuarioSistemaWrite = onDocumentWritten(
   "usuarios_sistema/{userId}",
   async (event) => {
@@ -22,10 +14,10 @@ export const onUsuarioSistemaWrite = onDocumentWritten(
       return;
     }
 
-    const rol = after.rol;
+    const rol = typeof after.rol === "string" ? after.rol.trim() : "";
     const activo = Boolean(after.activo);
 
-    if (!activo || !esRolValido(rol)) {
+    if (!activo || !rol) {
       await limpiarClaims(userId);
       return;
     }

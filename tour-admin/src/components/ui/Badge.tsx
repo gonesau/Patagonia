@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-type BadgeTone = "success" | "warning" | "danger" | "neutral";
+type BadgeTone = "success" | "warning" | "danger" | "info" | "neutral";
 
 interface BadgeProps {
   tone?: BadgeTone;
@@ -8,12 +8,17 @@ interface BadgeProps {
 }
 
 const toneClasses: Record<BadgeTone, string> = {
-  success: "bg-success/20 text-dark-900",
-  warning: "bg-warning/20 text-textDark",
-  danger: "bg-danger/20 text-textDark",
-  neutral: "bg-neutral/20 text-textDark",
+  success: "bg-signal-success/10 text-signal-success",
+  warning: "bg-signal-warning-fill/20 text-signal-warning",
+  danger: "bg-signal-danger/10 text-signal-danger",
+  info: "bg-signal-info/10 text-signal-info",
+  neutral: "bg-content-secondary/10 text-content-secondary",
 };
 
 export function Badge({ tone = "neutral", children }: BadgeProps) {
-  return <span className={`rounded-full px-3 py-1 text-xs font-medium ${toneClasses[tone]}`}>{children}</span>;
+  return (
+    <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${toneClasses[tone]}`}>
+      {children}
+    </span>
+  );
 }

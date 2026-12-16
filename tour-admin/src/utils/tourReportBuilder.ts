@@ -1,4 +1,4 @@
-import { guiasService } from "@/services/guiasService";
+﻿import { guiasService } from "@/services/guiasService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { pagosService } from "@/services/pagosService";
 import { devolucionesService } from "@/services/devolucionesService";
@@ -33,16 +33,13 @@ function formatContact(email?: string, telefono?: string): string {
 }
 
 export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdfData> {
-  const [tours, allGuides, allTransports, inscripciones, pagos, devoluciones] = await Promise.all([
-    toursService.list(),
-    guiasService.list(),
-    transporteService.list(),
+  const [selectedTour, inscripciones, pagos, devoluciones] = await Promise.all([
+    toursService.getById(tourId),
     inscripcionesService.listByTour(tourId),
     pagosService.listByTour(tourId),
     devolucionesService.listByTour(tourId),
   ]);
 
-  const selectedTour = tours.find((tour) => tour.id === tourId);
   if (!selectedTour) {
     throw new ServiceError("No se encontró el tour seleccionado para generar el PDF.");
   }
@@ -53,12 +50,13 @@ export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdf
       : selectedTour.guiaId
         ? [selectedTour.guiaId]
         : [];
-  const guideNames = selectedGuideIds
-    .map((guideId) => allGuides.find((guide) => guide.id === guideId))
-    .filter((guide): guide is (typeof allGuides)[number] => Boolean(guide))
+  const [guides, transport] = await Promise.all([
+    Promise.all(selectedGuideIds.map((guideId) => guiasService.getById(guideId))),
+    selectedTour.transporteId ? transporteService.getById(selectedTour.transporteId) : Promise.resolve(null),
+  ]);
+  const guideNames = guides
+    .filter((guide): guide is NonNullable<typeof guide> => Boolean(guide))
     .map((guide) => `${guide.nombre} ${guide.apellido}`);
-
-  const transport = allTransports.find((item) => item.id === selectedTour.transporteId);
   const paymentsByInscription = pagos.reduce<Record<string, typeof pagos>>((accumulator, payment) => {
     if (!accumulator[payment.inscripcionId]) {
       accumulator[payment.inscripcionId] = [];

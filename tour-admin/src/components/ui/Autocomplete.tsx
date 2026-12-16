@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { ChevronDown, Loader2, X } from "lucide-react";
+import { AlertCircle, ChevronDown, Loader2, X } from "lucide-react";
 
 export interface AutocompleteOption {
   id: string;
@@ -16,6 +16,7 @@ interface AutocompleteProps {
   debounceMs?: number;
   disabled?: boolean;
   error?: string;
+  isRequired?: boolean;
   emptyMessage?: string;
   onSelect: (option: AutocompleteOption | null) => void;
 }
@@ -29,10 +30,15 @@ export function Autocomplete({
   debounceMs = 250,
   disabled = false,
   error,
+  isRequired = false,
   emptyMessage = "Sin coincidencias.",
   onSelect,
 }: AutocompleteProps) {
   const fieldId = useId();
+  const inputId = `${fieldId}-input`;
+  const listboxId = `${fieldId}-listbox`;
+  const hintId = `${fieldId}-hint`;
+  const errorId = `${fieldId}-error`;
   const containerRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const requestIdRef = useRef<number>(0);
@@ -41,6 +47,12 @@ export function Autocomplete({
   const [isOpen, setIsOpen] = useState<boolean>(false);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
+
+  const trimmedQuery = query.trim();
+  const isListVisible = !selected && isOpen && trimmedQuery.length >= minQueryLength;
+  const highlightedOption = isListVisible ? options[highlightedIndex] : undefined;
+  const isQueryTooShort = !selected && trimmedQuery.length > 0 && trimmedQuery.length < minQueryLength;
+  const describedBy = [isQueryTooShort ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
 
   const runSearch = useCallback(
     async (term: string) => {
@@ -69,14 +81,14 @@ export function Autocomplete({
       setIsOpen(false);
       return;
     }
-    const trimmed = query.trim();
-    if (trimmed.length < minQueryLength) {
+    const term = query.trim();
+    if (term.length < minQueryLength) {
       setOptions([]);
       setIsLoading(false);
       return;
     }
     const timer = window.setTimeout(() => {
-      void runSearch(trimmed);
+      void runSearch(term);
     }, debounceMs);
     return () => window.clearTimeout(timer);
   }, [query, minQueryLength, debounceMs, runSearch, selected]);
@@ -106,7 +118,7 @@ export function Autocomplete({
     setQuery("");
     setOptions([]);
     setIsOpen(false);
-    inputRef.current?.focus();
+    window.setTimeout(() => inputRef.current?.focus(), 0);
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -121,58 +133,65 @@ export function Autocomplete({
       setHighlightedIndex((current) => Math.max(current - 1, 0));
       return;
     }
-    if (event.key === "Enter") {
+    if (event.key === "Enter" && isListVisible) {
       event.preventDefault();
-      const target = options[highlightedIndex];
-      if (target) {
-        selectOption(target);
+      if (highlightedOption) {
+        selectOption(highlightedOption);
       }
       return;
     }
-    if (event.key === "Escape") {
+    if (event.key === "Escape" && isOpen) {
+      event.stopPropagation();
       setIsOpen(false);
-      return;
     }
   };
 
   return (
-    <div className="flex w-full flex-col gap-1 text-sm text-textDark">
-      <span className="font-medium" id={`${fieldId}-label`}>
+    <div className="flex w-full flex-col gap-1 text-sm text-content">
+      <label className="font-medium" htmlFor={inputId} id={`${fieldId}-label`}>
         {label}
-      </span>
+        {isRequired ? (
+          <span aria-hidden="true" className="ml-0.5 text-signal-danger">
+            *
+          </span>
+        ) : null}
+      </label>
       <div className="relative" ref={containerRef}>
         {selected ? (
-          <div className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-white px-3 py-2">
-            <span className="flex flex-col">
-              <span className="font-medium text-textDark">{selected.label}</span>
-              {selected.sublabel ? (
-                <span className="text-xs text-neutral">{selected.sublabel}</span>
-              ) : null}
+          <div className="flex min-h-11 w-full items-center justify-between gap-2 rounded-md border border-separator bg-card px-3 py-2 lg:min-h-10">
+            <span className="flex flex-col" id={inputId}>
+              <span className="font-medium text-content">{selected.label}</span>
+              {selected.sublabel ? <span className="text-xs text-content-secondary">{selected.sublabel}</span> : null}
             </span>
             {disabled ? null : (
               <button
-                aria-label={`Quitar selección`}
-                className="rounded-full p-1 text-neutral transition hover:bg-danger/10 hover:text-danger"
+                aria-label={`Quitar selección: ${selected.label}`}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-full text-content-secondary transition hover:bg-signal-danger/10 hover:text-signal-danger lg:h-8 lg:w-8"
                 onClick={clearSelection}
                 type="button"
               >
-                <X size={16} strokeWidth={2} />
+                <X aria-hidden="true" size={16} strokeWidth={2} />
               </button>
             )}
           </div>
         ) : (
           <div
-            className={`flex items-center gap-2 rounded-md border border-border bg-white px-3 py-2 focus-within:ring-2 focus-within:ring-primary ${
-              disabled ? "cursor-not-allowed bg-slate-50" : ""
-            }`}
+            className={`flex min-h-11 items-center gap-2 rounded-md border bg-card px-3 py-2 focus-within:ring-2 focus-within:ring-accent lg:min-h-10 ${
+              error ? "border-signal-danger" : "border-separator"
+            } ${disabled ? "cursor-not-allowed bg-card-muted" : ""}`}
           >
             <input
-              aria-controls={`${fieldId}-listbox`}
-              aria-expanded={isOpen}
-              aria-haspopup="listbox"
-              aria-labelledby={`${fieldId}-label`}
-              className="flex-1 bg-transparent outline-none placeholder:text-neutral/70 disabled:cursor-not-allowed"
+              aria-activedescendant={highlightedOption ? `${fieldId}-option-${highlightedOption.id}` : undefined}
+              aria-autocomplete="list"
+              aria-busy={isLoading || undefined}
+              aria-controls={listboxId}
+              aria-describedby={describedBy}
+              aria-expanded={isListVisible}
+              aria-invalid={Boolean(error)}
+              aria-required={isRequired || undefined}
+              className="flex-1 bg-transparent text-base outline-none placeholder:text-content-secondary/80 disabled:cursor-not-allowed sm:text-sm"
               disabled={disabled}
+              id={inputId}
               onChange={(event) => {
                 setQuery(event.target.value);
                 setIsOpen(true);
@@ -186,10 +205,11 @@ export function Autocomplete({
               value={query}
             />
             {isLoading ? (
-              <Loader2 className="animate-spin text-neutral" size={16} strokeWidth={1.8} />
+              <Loader2 aria-hidden="true" className="animate-spin text-content-secondary" size={16} strokeWidth={1.8} />
             ) : (
               <ChevronDown
-                className={`text-neutral transition ${isOpen ? "rotate-180" : ""}`}
+                aria-hidden="true"
+                className={`text-content-secondary transition ${isOpen ? "rotate-180" : ""}`}
                 size={16}
                 strokeWidth={1.8}
               />
@@ -197,32 +217,33 @@ export function Autocomplete({
           </div>
         )}
 
-        {!selected && isOpen && query.trim().length >= minQueryLength ? (
+        {isListVisible ? (
           <ul
-            className="absolute z-30 mt-1 max-h-60 w-full animate-fadeIn overflow-y-auto rounded-md border border-border bg-white shadow-soft"
-            id={`${fieldId}-listbox`}
+            aria-label={label}
+            className="absolute z-30 mt-1 max-h-60 w-full animate-fadeIn overflow-y-auto rounded-md border border-separator bg-card shadow-soft"
+            id={listboxId}
             role="listbox"
           >
             {options.length === 0 && !isLoading ? (
-              <li className="px-3 py-2 text-sm text-neutral">{emptyMessage}</li>
+              <li className="px-3 py-2 text-sm text-content-secondary">{emptyMessage}</li>
             ) : (
               options.map((option, index) => {
                 const isHighlighted = index === highlightedIndex;
                 return (
                   <li
                     aria-selected={isHighlighted}
-                    className={`flex cursor-pointer flex-col gap-0.5 px-3 py-2 text-sm text-textDark ${
-                      isHighlighted ? "bg-primary/10" : ""
+                    className={`flex min-h-11 cursor-pointer flex-col justify-center gap-0.5 px-3 py-2 text-sm text-content lg:min-h-9 ${
+                      isHighlighted ? "bg-accent/10" : ""
                     }`}
+                    id={`${fieldId}-option-${option.id}`}
                     key={option.id}
                     onClick={() => selectOption(option)}
+                    onMouseDown={(event) => event.preventDefault()}
                     onMouseEnter={() => setHighlightedIndex(index)}
                     role="option"
                   >
                     <span>{option.label}</span>
-                    {option.sublabel ? (
-                      <span className="text-xs text-neutral">{option.sublabel}</span>
-                    ) : null}
+                    {option.sublabel ? <span className="text-xs text-content-secondary">{option.sublabel}</span> : null}
                   </li>
                 );
               })
@@ -230,12 +251,17 @@ export function Autocomplete({
           </ul>
         ) : null}
       </div>
-      {!selected && query.trim().length > 0 && query.trim().length < minQueryLength ? (
-        <span className="text-xs text-neutral">
+      {isQueryTooShort ? (
+        <span className="text-xs text-content-secondary" id={hintId}>
           Escribí al menos {minQueryLength} caracteres para buscar.
         </span>
       ) : null}
-      {error ? <span className="text-danger">{error}</span> : null}
+      {error ? (
+        <span className="flex items-start gap-1 text-xs font-medium text-signal-danger" id={errorId}>
+          <AlertCircle aria-hidden="true" className="mt-px shrink-0" size={14} />
+          {error}
+        </span>
+      ) : null}
     </div>
   );
 }

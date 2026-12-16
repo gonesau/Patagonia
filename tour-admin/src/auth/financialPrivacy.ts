@@ -1,16 +1,25 @@
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { TourOcurrencia } from "@/types/tour.types";
+import { canViewFinancial, getDefaultRoleById, type Role } from "@/domain/roles";
 import type { UserRole } from "@/types/usuario.types";
 
-function canSeeFinancials(role: UserRole | null | undefined): boolean {
-  return role === "admin";
+function resolveFinancialAccess(
+  roleOrDefinition: UserRole | Role | null | undefined,
+): boolean {
+  if (!roleOrDefinition) {
+    return false;
+  }
+  if (typeof roleOrDefinition === "string") {
+    return canViewFinancial(getDefaultRoleById(roleOrDefinition));
+  }
+  return canViewFinancial(roleOrDefinition);
 }
 
 export function stripTourFinancials(
   tour: TourOcurrencia,
-  role: UserRole | null | undefined,
+  role: UserRole | Role | null | undefined,
 ): TourOcurrencia {
-  if (canSeeFinancials(role)) {
+  if (resolveFinancialAccess(role)) {
     return tour;
   }
   return { ...tour, precioVenta: 0, costoTransporte: 0, costosExtras: 0 };
@@ -18,9 +27,9 @@ export function stripTourFinancials(
 
 export function stripInscripcionFinancials(
   inscripcion: Inscripcion,
-  role: UserRole | null | undefined,
+  role: UserRole | Role | null | undefined,
 ): Inscripcion {
-  if (canSeeFinancials(role)) {
+  if (resolveFinancialAccess(role)) {
     return inscripcion;
   }
   return {

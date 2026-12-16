@@ -5,6 +5,7 @@ import { Table } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
 import type { TourOcurrencia } from "@/types/tour.types";
 import { getEstadoTour } from "@/types/estadoTour.types";
+import { getEstadoTourBadgeClassName } from "@/theme/estadoTourStyles";
 import type { TourCategoriaGroup } from "@/utils/tourCategoria";
 
 interface TourListPanelProps {
@@ -37,28 +38,24 @@ function renderTourRow(
     cells: [
       <button
         key={`select-${tour.id}`}
-        className="font-semibold text-[#0d6efd] underline-offset-2 hover:underline"
+        className="rounded-sm text-left font-semibold text-accent underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
         onClick={() => onSelectTour(tour.id)}
         type="button"
       >
         {tour.nombre}
       </button>,
-      (() => {
-        const estado = getEstadoTour(tour.estado);
-        return (
-          <span
-            key={`estado-${tour.id}`}
-            className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${estado.color}`}
-          >
-            {estado.nombre}
-          </span>
-        );
-      })(),
+      <span
+        key={`estado-${tour.id}`}
+        className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${getEstadoTourBadgeClassName(tour.estado)}`}
+      >
+        {getEstadoTour(tour.estado).nombre}
+      </span>,
       `${tour.cupoMinimo}-${tour.cupoMaximo}`,
       ...(canViewFinancial ? [`$${tour.precioVenta.toFixed(2)}`] : []),
       isAdmin ? (
         <TableActions
           key={`actions-${tour.id}`}
+          deleteLabel="Desactivar"
           onDelete={() => onDeleteTour(tour)}
           onDuplicate={onDuplicateTour ? () => onDuplicateTour(tour) : undefined}
           onEdit={() => {
@@ -68,7 +65,7 @@ function renderTourRow(
           onView={onViewTour ? () => onViewTour(tour) : undefined}
         />
       ) : (
-        <span key={`ro-${tour.id}`} className="text-xs text-neutral">
+        <span key={`ro-${tour.id}`} className="text-xs text-content-secondary">
           Solo lectura
         </span>
       ),
@@ -99,15 +96,19 @@ export function TourListPanel({
           <ClipboardList size={18} strokeWidth={1.8} />
           Listado de tours
         </h3>
-        {isAdmin ? <Button onClick={onAddTour}>Agregar tour</Button> : null}
+        {isAdmin ? (
+          <Button onClick={onAddTour} variant="secondary">
+            Agregar tour
+          </Button>
+        ) : null}
       </div>
       {totalTours === 0 ? (
-        <p className="text-sm text-neutral">No hay tours registrados.</p>
+        <p className="text-sm text-content-secondary">No hay tours registrados.</p>
       ) : (
         <div className="space-y-6">
           {groupedTours.map((group) => (
             <section key={group.key}>
-              <h4 className="mb-2 text-sm font-semibold text-textDark">
+              <h4 className="mb-2 text-sm font-semibold text-content">
                 {group.label} ({group.items.length})
               </h4>
               <Table

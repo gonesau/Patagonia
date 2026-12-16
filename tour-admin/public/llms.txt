@@ -1,0 +1,14 @@
+# SoyVago · Patagonia
+
+> Sistema de SoyVago para organizar tours de aventura en El Salvador: inscripción de viajeros, gestión de tours, guías, transporte, compras y pagos.
+
+Este sitio es principalmente un panel administrativo privado. Requiere iniciar sesión y su contenido no es público.
+
+## Partes públicas
+
+- Enlaces de inscripción (`/registro/<token>`): cada tour genera un enlace privado que se comparte con los viajeros. Permiten inscribirse en tres pasos: identificarse, completar datos y confirmar. No deben indexarse ni reutilizarse fuera del tour para el que fueron creados.
+
+## Notas para agentes
+
+- No hay API pública ni contenido indexable más allá de la página de inicio.
+- Los datos personales de los viajeros no están disponibles sin autenticación.

@@ -1,19 +1,32 @@
 import { Navigate, Outlet } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import { decideProtectedRoute, resolveHomeRoute } from "@/auth/authSession";
+import type { PermissionAction, PermissionResource } from "@/domain/roles";
 import type { UserRole } from "@/types/usuario.types";
 
 function SessionLoading() {
   return (
-    <div className="p-8 text-sm text-textDark" role="status">
+    <div className="p-8 text-sm text-content" role="status">
       Cargando sesión...
     </div>
   );
 }
 
-export function ProtectedRoute({ roles }: { roles?: UserRole[] }) {
+interface ProtectedRouteProps {
+  roles?: UserRole[];
+  resource?: PermissionResource;
+  action?: PermissionAction;
+}
+
+export function ProtectedRoute({ roles, resource, action = "view" }: ProtectedRouteProps) {
   const { authStatus, role } = useAuth();
-  const decision = decideProtectedRoute(authStatus, role, roles);
+  const { can } = usePermissions();
+  const hasPermission = resource ? can(action, resource) : undefined;
+  const decision = decideProtectedRoute(authStatus, role, {
+    allowedRoles: roles,
+    hasPermission,
+  });
 
   if (decision === "loading") {
     return <SessionLoading />;
@@ -28,8 +41,8 @@ export function ProtectedRoute({ roles }: { roles?: UserRole[] }) {
 }
 
 export function HomeRedirect() {
-  const { authStatus, role } = useAuth();
-  const target = resolveHomeRoute(authStatus, role);
+  const { authStatus, role, roleDefinition } = useAuth();
+  const target = resolveHomeRoute(authStatus, role, roleDefinition);
   if (!target) {
     return <SessionLoading />;
   }

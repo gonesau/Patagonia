@@ -17,10 +17,10 @@ import { FileDown, FileSpreadsheet } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { registerAuditLog } from "@/services/auditoriaService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
-import { TourDetailPanel } from "@/pages/tours/components/TourDetailPanel";
 import type { TourOcurrencia } from "@/types/tour.types";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { Compra } from "@/types/compra.types";
+import { DetalleFinancieroTourSection } from "./components/DetalleFinancieroTourSection";
 
 function startOfCurrentMonth(): string {
   const d = new Date();
@@ -179,45 +179,48 @@ export function ReportesPage() {
         setErrorMessage("Revise el rango de fechas.");
         return;
       }
-      const [tours, comprasGenerales] = await Promise.all([toursService.list(), comprasService.listGeneral()]);
-      const filtered = tours.filter((tour) => {
-        const d = new Date(tour.fechaInicio);
-        if (d < desde || d > hasta) {
-          return false;
+      const hastaExclusive = new Date(hasta.getTime() + 1);
+      const [tours, pagosPeriodo, devolucionesPeriodo, comprasAll, comprasGenerales] = await Promise.all([
+        toursService.listBetween(desde, hastaExclusive),
+        pagosService.listBetweenFechas(desde, hasta),
+        devolucionesService.listBetweenFechas(desde, hasta),
+        comprasService.listAll(),
+        comprasService.listGeneral(),
+      ]);
+      const filtered = tours.filter((tour) => !soloRealizados || tour.estado === "realizado");
+      const pagosByTour = new Map<string, number>();
+      for (const pago of pagosPeriodo) {
+        pagosByTour.set(pago.tourId, (pagosByTour.get(pago.tourId) ?? 0) + pago.monto);
+      }
+      const devolucionesByTour = new Map<string, number>();
+      for (const devolucion of devolucionesPeriodo) {
+        devolucionesByTour.set(devolucion.tourId, (devolucionesByTour.get(devolucion.tourId) ?? 0) + devolucion.monto);
+      }
+      const comprasByTour = new Map<string, number>();
+      for (const compra of comprasAll) {
+        if (!compra.tourId) {
+          continue;
         }
-        if (soloRealizados && tour.estado !== "realizado") {
-          return false;
-        }
-        return true;
+        comprasByTour.set(compra.tourId, (comprasByTour.get(compra.tourId) ?? 0) + compra.monto);
+      }
+      const reportRows = filtered.map((tour) => {
+        const ingresos = calcularNetoCaja(pagosByTour.get(tour.id) ?? 0, devolucionesByTour.get(tour.id) ?? 0);
+        const costoCompras = comprasByTour.get(tour.id) ?? 0;
+        const margin = calculateTourMargin(
+          ingresos,
+          tour.costoTransporte ?? 0,
+          costoCompras,
+          tour.costosExtras ?? 0,
+        );
+        const fecha = new Date(tour.fechaInicio).toLocaleDateString("es-SV");
+        return [
+          tour.nombre,
+          `$${ingresos.toFixed(2)}`,
+          `$${margin.costoTotal.toFixed(2)}`,
+          `$${margin.margenGanancia.toFixed(2)}`,
+          fecha,
+        ] as [string, string, string, string, string];
       });
-      const reportRows = await Promise.all(
-        filtered.map(async (tour) => {
-          const [pagos, devoluciones, compras] = await Promise.all([
-            pagosService.listByTour(tour.id),
-            devolucionesService.listByTour(tour.id),
-            comprasService.listByTour(tour.id),
-          ]);
-          const ingresos = calcularNetoCaja(
-            pagos.reduce((total, item) => total + item.monto, 0),
-            devoluciones.reduce((total, item) => total + item.monto, 0),
-          );
-          const costoCompras = compras.reduce((total, item) => total + item.monto, 0);
-          const margin = calculateTourMargin(
-            ingresos,
-            tour.costoTransporte ?? 0,
-            costoCompras,
-            tour.costosExtras ?? 0,
-          );
-          const fecha = new Date(tour.fechaInicio).toLocaleDateString("es-SV");
-          return [
-            tour.nombre,
-            `$${ingresos.toFixed(2)}`,
-            `$${margin.costoTotal.toFixed(2)}`,
-            `$${margin.margenGanancia.toFixed(2)}`,
-            fecha,
-          ] as [string, string, string, string, string];
-        }),
-      );
       setRows(reportRows);
       setComprasGeneralesTotal(comprasGenerales.reduce((total, item) => total + item.monto, 0));
     } catch (error) {
@@ -265,70 +268,33 @@ export function ReportesPage() {
         description="Detalle y finanzas por ocurrencia, y consolidado por rango de fechas."
       />
 
-      <Card className="mb-6">
-        <h2 className="mb-3 font-heading text-lg text-textDark">Detalle y finanzas por tour</h2>
-        <p className="mb-3 text-sm text-neutral">
-          Seleccione una ocurrencia para ver cupos, ingresos esperados y recibidos, costos y margen.
-        </p>
-        <label className="mb-4 flex max-w-xl flex-col gap-1 text-sm">
-          <span>Tour</span>
-          <select
-            className="rounded-md border border-border px-3 py-2"
-            value={finanzasTourId}
-            onChange={(e) => setFinanzasTourId(e.target.value)}
-          >
-            <option value="">Seleccione un tour</option>
-            {toursCatalog.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.nombre} — {new Date(t.fechaInicio).toLocaleDateString("es-SV")} ({t.estado})
-              </option>
-            ))}
-          </select>
-        </label>
-        {finanzasError ? <p className="mb-3 text-sm text-danger">{finanzasError}</p> : null}
-        {finanzasLoading ? <p className="text-sm text-neutral">Cargando datos del tour…</p> : null}
-        {!finanzasLoading && finanzasTourId && finanzasMetrics && tourDetalle ? (
-          <TourDetailPanel
-            costoCompras={finanzasMetrics.costoCompras}
-            costoTotal={finanzasMetrics.costoTotal}
-            costosExtras={finanzasMetrics.costosExtras}
-            costoTransporte={finanzasMetrics.costoTransporte}
-            cupoMaximo={finanzasMetrics.cupoMaximo}
-            ingresosEsperados={finanzasMetrics.ingresosEsperados}
-            ingresosRecibidos={finanzasMetrics.ingresosRecibidos}
-            inscripcionesActivas={finanzasMetrics.inscripcionesActivas}
-            margenGanancia={finanzasMetrics.margenGanancia}
-            margenPorcentajeSobreIngresos={finanzasMetrics.margenPorcentajeSobreIngresos}
-            montoPendiente={finanzasMetrics.montoPendiente}
-            montoRecaudado={finanzasMetrics.montoRecaudado}
-            pagadoCompleto={finanzasMetrics.pagadoCompleto}
-            pagoParcial={finanzasMetrics.pagoParcial}
-            selectedTour={tourDetalle}
-            sinPagar={finanzasMetrics.sinPagar}
-          />
-        ) : null}
-        {!finanzasLoading && !finanzasTourId ? (
-          <p className="text-sm text-neutral">Elija un tour en la lista para cargar los indicadores.</p>
-        ) : null}
-      </Card>
+      <DetalleFinancieroTourSection
+        toursCatalog={toursCatalog}
+        finanzasTourId={finanzasTourId}
+        onFinanzasTourIdChange={setFinanzasTourId}
+        finanzasError={finanzasError}
+        finanzasLoading={finanzasLoading}
+        finanzasMetrics={finanzasMetrics}
+        tourDetalle={tourDetalle}
+      />
 
       <Card>
-        <h2 className="mb-3 font-heading text-lg text-textDark">Reporte consolidado</h2>
-        <p className="mb-4 text-sm text-neutral">Ingresos, costos y margen por ocurrencia en un rango de fechas.</p>
+        <h2 className="mb-3 font-heading text-lg text-content">Reporte consolidado</h2>
+        <p className="mb-4 text-sm text-content-secondary">Ingresos, costos y margen por ocurrencia en un rango de fechas.</p>
         <div className="mb-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
           <Input label="Desde" type="date" value={fechaDesde} onChange={(e) => setFechaDesde(e.target.value)} />
           <Input label="Hasta" type="date" value={fechaHasta} onChange={(e) => setFechaHasta(e.target.value)} />
-          <label className="flex items-end gap-2 pb-2 text-sm text-textDark md:col-span-2">
+          <label className="flex items-end gap-2 pb-2 text-sm text-content md:col-span-2">
             <input
               type="checkbox"
               checked={soloRealizados}
               onChange={(e) => setSoloRealizados(e.target.checked)}
-              className="h-4 w-4 rounded border-border"
+              className="h-4 w-4 rounded border-separator"
             />
             Solo tours realizados
           </label>
         </div>
-        {errorMessage ? <p className="mb-3 text-sm text-danger">{errorMessage}</p> : null}
+        {errorMessage ? <p className="mb-3 text-sm text-signal-danger">{errorMessage}</p> : null}
         <div className="mb-3 flex flex-col gap-2 sm:flex-row">
           <Button
             className="inline-flex items-center justify-center gap-2"
@@ -348,7 +314,7 @@ export function ReportesPage() {
             Exportar PDF
           </Button>
         </div>
-        <div className="mb-3 rounded-md bg-primary/10 p-3 text-sm text-textDark">
+        <div className="mb-3 rounded-md bg-accent/10 p-3 text-sm text-content">
           Compras generales (no asociadas a tour): ${comprasGeneralesTotal.toFixed(2)}
         </div>
         <Table
@@ -360,21 +326,21 @@ export function ReportesPage() {
           }))}
         />
         {rows.length > 0 ? (
-          <div className="mt-3 grid grid-cols-2 gap-2 rounded-md border border-border bg-slate-50 p-3 text-sm font-medium text-textDark sm:grid-cols-4">
+          <div className="mt-3 grid grid-cols-2 gap-2 rounded-md border border-separator bg-card-muted p-3 text-sm font-medium text-content sm:grid-cols-4">
             <div>
-              <span className="block text-xs text-neutral">Ingresos</span>
+              <span className="block text-xs text-content-secondary">Ingresos</span>
               <span className="font-mono">${totales.ingresos.toFixed(2)}</span>
             </div>
             <div>
-              <span className="block text-xs text-neutral">Costos</span>
+              <span className="block text-xs text-content-secondary">Costos</span>
               <span className="font-mono">${totales.costos.toFixed(2)}</span>
             </div>
             <div>
-              <span className="block text-xs text-neutral">Margen</span>
+              <span className="block text-xs text-content-secondary">Margen</span>
               <span className="font-mono">${totales.margen.toFixed(2)}</span>
             </div>
             <div className="col-span-2 sm:col-span-1">
-              <span className="block text-xs text-neutral">Totales</span>
+              <span className="block text-xs text-content-secondary">Totales</span>
               <span>{rows.length} tours</span>
             </div>
           </div>

@@ -1,0 +1,20 @@
+User-agent: *
+Allow: /$
+Allow: /og-image.png
+Allow: /llms.txt
+Disallow: /registro/
+Disallow: /login
+Disallow: /acceso-denegado
+Disallow: /dashboard
+Disallow: /tours
+Disallow: /calendario
+Disallow: /vagos
+Disallow: /transporte
+Disallow: /guias
+Disallow: /plantillas
+Disallow: /compras
+Disallow: /reportes
+Disallow: /administracion
+Disallow: /configuracion
+
+Sitemap: https://soyvago.web.app/sitemap.xml

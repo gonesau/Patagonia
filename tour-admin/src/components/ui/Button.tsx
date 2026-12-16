@@ -1,4 +1,5 @@
 import type { ButtonHTMLAttributes } from "react";
+import { cn } from "@/utils/cn";
 import { Spinner } from "./Spinner";
 
 type ButtonVariant = "primary" | "secondary" | "tonal" | "ghost" | "danger";
@@ -12,11 +13,11 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 }
 
 const variantClasses: Record<ButtonVariant, string> = {
-  primary: "bg-accent text-on-accent hover:bg-accent-hover",
+  primary: "bg-brand text-on-accent hover:bg-sidebar hover:text-on-sidebar",
   secondary: "border border-separator bg-card text-content hover:bg-card-muted",
-  tonal: "bg-accent/10 text-accent hover:bg-accent/20",
-  ghost: "bg-transparent text-content hover:bg-accent/10",
-  danger: "bg-signal-danger text-white hover:opacity-90",
+  tonal: "bg-brand/20 text-content hover:bg-brand/30",
+  ghost: "bg-transparent text-content hover:bg-brand/15",
+  danger: "bg-signal-danger text-on-sidebar hover:opacity-90",
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
@@ -35,16 +36,18 @@ export function Button({
   size = "default",
   isLoading = false,
   loadingLabel,
-  className = "",
+  className,
   disabled,
+  type = "button",
   children,
   ...props
 }: ButtonProps) {
   return (
     <button
       aria-busy={isLoading || undefined}
-      className={`${BASE_CLASSES} ${variantClasses[variant]} ${sizeClasses[size]} ${className}`}
+      className={cn(BASE_CLASSES, variantClasses[variant], sizeClasses[size], className)}
       disabled={disabled || isLoading}
+      type={type}
       {...props}
     >
       {isLoading ? <Spinner size={16} /> : null}

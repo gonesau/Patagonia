@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalLayoutModalPortal } from "@/components/layout/LayoutContext";
 import { useIsLgDown } from "@/hooks/useBreakpoint";
+import { useDialogFocus } from "@/hooks/useDialogFocus";
 import { Button } from "./Button";
 
 type ModalSize = "sm" | "md" | "lg" | "xl";
@@ -24,69 +25,8 @@ const sizeClasses: Record<ModalSize, string> = {
   xl: "max-w-5xl",
 };
 
-const FOCUSABLE_SELECTOR =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getFocusableElements(container: HTMLElement): HTMLElement[] {
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
-}
-
-function trapTabKey(event: KeyboardEvent, container: HTMLElement): void {
-  const focusable = getFocusableElements(container);
-  if (focusable.length === 0) {
-    event.preventDefault();
-    return;
-  }
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-    return;
-  }
-  if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
-}
-
-function useDialogFocus(isOpen: boolean, dialogRef: RefObject<HTMLElement | null>, onClose: () => void): void {
-  const onCloseRef = useRef(onClose);
-
-  useEffect(() => {
-    onCloseRef.current = onClose;
-  }, [onClose]);
-
-  useEffect(() => {
-    if (!isOpen) {
-      return;
-    }
-
-    const previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const dialog = dialogRef.current;
-    const initialTarget = dialog?.querySelector<HTMLElement>("[data-autofocus]") ?? dialog;
-    initialTarget?.focus();
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        onCloseRef.current();
-        return;
-      }
-      if (event.key === "Tab" && dialogRef.current) {
-        trapTabKey(event, dialogRef.current);
-      }
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      previouslyFocused?.focus();
-    };
-  }, [isOpen, dialogRef]);
-}
-
 function getArticleClasses(size: ModalSize, fullScreenOnMobile: boolean): string {
-  const baseClasses = "w-full overflow-y-auto border border-separator bg-card text-content shadow-soft outline-none";
+  const baseClasses = "flex w-full flex-col overflow-hidden border border-separator bg-card text-content shadow-soft outline-none";
 
   if (fullScreenOnMobile) {
     return [
@@ -157,7 +97,7 @@ export function Modal({
         role="dialog"
         tabIndex={-1}
       >
-        <header className="flex items-center justify-between gap-3 border-b border-separator px-3 py-3 sm:px-5 sm:py-4">
+        <header className="flex shrink-0 items-center justify-between gap-3 border-b border-separator px-3 py-3 sm:px-5 sm:py-4">
           <h2 className="min-w-0 flex-1 truncate font-heading text-lg text-content sm:text-xl" id={titleId}>
             {title}
           </h2>
@@ -165,9 +105,9 @@ export function Modal({
             <X aria-hidden="true" size={18} />
           </Button>
         </header>
-        <div className="p-3 sm:p-5">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-5">{children}</div>
         {footer ? (
-          <footer className="flex flex-wrap justify-end gap-2 border-t border-separator px-3 py-3 sm:px-5 sm:py-4">
+          <footer className="flex shrink-0 flex-wrap justify-end gap-2 border-t border-separator px-3 py-3 sm:px-5 sm:py-4">
             {footer}
           </footer>
         ) : null}

@@ -128,11 +128,11 @@ export function BackupSection() {
       <Card>
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <h2 className="flex items-center gap-2 font-heading text-lg text-textDark">
+            <h2 className="flex items-center gap-2 font-heading text-lg text-content">
               <DatabaseBackup size={20} strokeWidth={1.8} />
               Respaldo y restauración
             </h2>
-            <p className="mt-1 text-sm text-neutral">
+            <p className="mt-1 text-sm text-content-secondary">
               Crea una copia de seguridad completa (base de datos y archivos) o restaura el sistema desde una copia
               previa. La restauración sobrescribe los datos actuales.
             </p>
@@ -147,7 +147,7 @@ export function BackupSection() {
         {successMessage ? <AlertMessage type="success" message={successMessage} className="mb-3" /> : null}
 
         {isLoading ? (
-          <p className="text-sm text-neutral">Cargando copias de seguridad...</p>
+          <p className="text-sm text-content-secondary">Cargando copias de seguridad...</p>
         ) : (
           <Table
             emptyMessage="Aún no se han creado copias de seguridad."
@@ -160,7 +160,7 @@ export function BackupSection() {
                 STATUS_LABELS[backup.status] ?? backup.status,
                 backup.storageFilesCopied ?? "—",
                 backup.status === "failed" && backup.errorMessage ? (
-                  <span className="text-xs text-danger" title={backup.errorMessage}>
+                  <span className="text-xs text-signal-danger" title={backup.errorMessage}>
                     {backup.errorMessage}
                   </span>
                 ) : (
@@ -199,7 +199,7 @@ export function BackupSection() {
         size="md"
         title="Restaurar copia de seguridad"
       >
-        <div className="space-y-4 text-sm text-textDark">
+        <div className="space-y-4 text-sm text-content">
           <AlertMessage
             type="error"
             message="Esta acción sobrescribirá los datos actuales con el contenido de la copia seleccionada. No se puede deshacer."
@@ -220,7 +220,7 @@ export function BackupSection() {
               Escribe <strong>{RESTORE_KEYWORD}</strong> para confirmar.
             </span>
             <input
-              className="rounded-md border border-border px-3 py-2"
+              className="rounded-md border border-separator px-3 py-2"
               value={restoreConfirmText}
               onChange={(event) => setRestoreConfirmText(event.target.value)}
               placeholder={RESTORE_KEYWORD}

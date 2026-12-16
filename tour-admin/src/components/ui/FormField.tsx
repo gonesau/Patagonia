@@ -25,7 +25,7 @@ export function FormField({ fieldId, label, hint, error, isRequired = false, chi
         ) : null}
       </label>
       {children}
-      {hint && !error ? (
+      {hint ? (
         <span className="text-xs text-content-secondary" id={hintId}>
           {hint}
         </span>

@@ -14,7 +14,7 @@ function toRestoreError(error) {
     return new https_1.HttpsError("internal", "No fue posible restaurar la copia de seguridad.");
 }
 exports.restoreBackup = (0, https_1.onCall)({ timeoutSeconds: 540, memory: "512MiB" }, async (request) => {
-    (0, backupConfig_1.assertAdmin)(request);
+    await (0, backupConfig_1.assertAdmin)(request);
     const { backupId, confirm } = request.data;
     if (!backupId) {
         throw new https_1.HttpsError("invalid-argument", "backupId es obligatorio.");

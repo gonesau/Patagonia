@@ -6,14 +6,10 @@ import { permitirIntento } from "../domain/registroIdentidad.js";
 
 const intentos = new Map<string, { count: number; resetAt: number }>();
 
-export function exigirAdmin(request: CallableRequest): string {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-  }
-  if (request.auth.token.rol !== "admin") {
-    throw new HttpsError("permission-denied", "No tienes permisos para esta acción.");
-  }
-  return request.auth.uid;
+export async function exigirAdmin(request: CallableRequest): Promise<string> {
+  const { assertCallablePermission } = await import("../shared/authorization.js");
+  const { uid } = await assertCallablePermission(request, "tours", "update");
+  return uid;
 }
 
 export function aHttpsError(error: unknown): HttpsError {

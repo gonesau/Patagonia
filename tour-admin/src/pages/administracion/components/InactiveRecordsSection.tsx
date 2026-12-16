@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { Select } from "@/components/ui/Select";
+import { notify } from "@/services/notify";
 import { DataCard } from "@/components/ui/DataCard";
 import { Table, type TableRow } from "@/components/ui/Table";
 import { useAuth } from "@/hooks/useAuth";
@@ -59,7 +61,6 @@ export function InactiveRecordsSection() {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<PendingAction>(null);
 
   const auditContext = useMemo(
@@ -98,17 +99,16 @@ export function InactiveRecordsSection() {
     try {
       setIsProcessing(true);
       setErrorMessage(null);
-      setSuccessMessage(null);
       if (pendingAction.type === "restore") {
         await softDeleteService.restore(selectedCollection, pendingAction.record.id, auditContext);
-        setSuccessMessage(`Registro "${pendingAction.record.nombre}" reactivado.`);
+        notify.success(`Registro "${pendingAction.record.nombre}" reactivado.`);
       } else {
         await softDeleteService.permanentDelete(
           selectedCollection,
           pendingAction.record.id,
           auditContext,
         );
-        setSuccessMessage(`Registro "${pendingAction.record.nombre}" eliminado definitivamente.`);
+        notify.success(`Registro "${pendingAction.record.nombre}" eliminado definitivamente.`);
       }
       setPendingAction(null);
       await loadRecords(selectedCollection);
@@ -121,27 +121,21 @@ export function InactiveRecordsSection() {
 
   return (
     <Card>
-      <h2 className="mb-2 font-heading text-lg text-textDark">Registros inactivos</h2>
-      <p className="mb-4 text-sm text-neutral">
+      <h2 className="mb-2 font-heading text-lg text-content">Registros inactivos</h2>
+      <p className="mb-4 text-sm text-content-secondary">
         Consulta los registros marcados como inactivos. Puedes reactivarlos o eliminarlos definitivamente
         (se conservará el log para auditoría aunque ya no se muestren en este listado).
       </p>
       <div className="mb-4 flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
-        <label className="flex flex-col gap-1 text-sm text-textDark sm:max-w-xs">
-          <span>Entidad</span>
-          <select
-            className="rounded-md border border-border bg-white px-3 py-2"
+        <div className="sm:max-w-xs">
+          <Select
+            label="Entidad"
+            options={ENTITY_OPTIONS.map((option) => ({ value: option.collection, label: option.label }))}
             value={selectedCollection}
             onChange={(event) => setSelectedCollection(event.target.value as SoftDeletableCollection)}
             disabled={isLoading || isProcessing}
-          >
-            {ENTITY_OPTIONS.map((option) => (
-              <option key={option.collection} value={option.collection}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
         <Button
           variant="secondary"
           disabled={isLoading || isProcessing}
@@ -150,11 +144,10 @@ export function InactiveRecordsSection() {
           Recargar
         </Button>
       </div>
-      {errorMessage ? <p className="mb-3 text-sm text-danger">{errorMessage}</p> : null}
-      {successMessage ? <p className="mb-3 text-sm text-success">{successMessage}</p> : null}
-      {isLoading ? <p className="text-sm text-neutral">Cargando registros inactivos…</p> : null}
+      {errorMessage ? <p className="mb-3 text-sm text-signal-danger">{errorMessage}</p> : null}
+      {isLoading ? <p className="text-sm text-content-secondary">Cargando registros inactivos…</p> : null}
       {!isLoading && records.length === 0 ? (
-        <p className="text-sm text-neutral">No hay registros inactivos en esta entidad.</p>
+        <p className="text-sm text-content-secondary">No hay registros inactivos en esta entidad.</p>
       ) : null}
       {!isLoading && records.length > 0 ? (
         <div className="max-h-[520px] overflow-y-auto">
@@ -206,7 +199,7 @@ export function InactiveRecordsSection() {
                 <span key={`fecha-${record.id}`} className="font-mono text-xs">
                   {formatDate(record.eliminadoEn)}
                 </span>,
-                <span key={`por-${record.id}`} className="font-mono text-xs text-neutral">
+                <span key={`por-${record.id}`} className="font-mono text-xs text-content-secondary">
                   {record.eliminadoPor ?? "—"}
                 </span>,
                 <div key={`actions-${record.id}`} className="flex flex-wrap gap-2">
@@ -253,7 +246,7 @@ export function InactiveRecordsSection() {
           </>
         }
       >
-        <p className="text-sm text-textDark">
+        <p className="text-sm text-content">
           {pendingAction?.type === "restore"
             ? `¿Confirmas reactivar "${pendingAction.record.nombre}"? Volverá a aparecer en el listado activo.`
             : pendingAction?.type === "permanent"
@@ -261,7 +254,7 @@ export function InactiveRecordsSection() {
               : ""}
         </p>
       </Modal>
-      <p className="mt-3 text-xs text-neutral">
+      <p className="mt-3 text-xs text-content-secondary">
         Campo de estado utilizado: <span className="font-mono">{SOFT_DELETE_FIELD[selectedCollection]}</span>
       </p>
     </Card>

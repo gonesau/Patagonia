@@ -81,19 +81,70 @@ function mensajeDeError(error: unknown, fallback: string): string {
   return error instanceof RegistroLinkError ? error.message : fallback;
 }
 
+function storageKeyForToken(token: string): string {
+  return `registro-publico:${token}`;
+}
+
+interface RegistroDraft {
+  identificador: string;
+  secundario: string;
+  datos: DatosRegistroPublico;
+}
+
+function readDraft(token: string): RegistroDraft | null {
+  try {
+    const raw = sessionStorage.getItem(storageKeyForToken(token));
+    if (!raw) {
+      return null;
+    }
+    const parsed = JSON.parse(raw) as Partial<RegistroDraft>;
+    return {
+      identificador: typeof parsed.identificador === "string" ? parsed.identificador : "",
+      secundario: typeof parsed.secundario === "string" ? parsed.secundario : "",
+      datos: { ...datosVacios(), ...(parsed.datos ?? {}) },
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(token: string, draft: RegistroDraft): void {
+  try {
+    sessionStorage.setItem(storageKeyForToken(token), JSON.stringify(draft));
+  } catch {
+    // Ignore quota / private-mode failures; the in-memory form still works.
+  }
+}
+
+function clearDraft(token: string): void {
+  try {
+    sessionStorage.removeItem(storageKeyForToken(token));
+  } catch {
+    // no-op
+  }
+}
+
 export function useRegistroPublico(token: string) {
+  const draft = token ? readDraft(token) : null;
   const [paso, setPaso] = useState<PasoRegistro>("cargando");
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [tour, setTour] = useState<TourRegistroResumen>({ nombre: "", fecha: "" });
-  const [identificador, setIdentificador] = useState("");
-  const [secundario, setSecundario] = useState("");
+  const [identificador, setIdentificador] = useState(draft?.identificador ?? "");
+  const [secundario, setSecundario] = useState(draft?.secundario ?? "");
   const [identificadorError, setIdentificadorError] = useState<string | undefined>();
   const [previewNombre, setPreviewNombre] = useState("");
   const [camposFaltantes, setCamposFaltantes] = useState<CampoRegistro[]>([]);
   const [modoFormulario, setModoFormulario] = useState<ModoFormulario>("nuevo_perfil");
-  const [datos, setDatos] = useState<DatosRegistroPublico>(datosVacios);
+  const [datos, setDatos] = useState<DatosRegistroPublico>(draft?.datos ?? datosVacios());
   const [errores, setErrores] = useState<ErroresRegistro>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!token) {
+      return;
+    }
+    writeDraft(token, { identificador, secundario, datos });
+  }, [token, identificador, secundario, datos]);
 
   useEffect(() => {
     const cargar = async () => {
@@ -126,7 +177,10 @@ export function useRegistroPublico(token: string) {
     setModoFormulario("nuevo_perfil");
     setCamposFaltantes([]);
     setPreviewNombre("");
-    setDatos(precargarIdentificador(identificador, datosVacios()));
+    setDatos((actual) => {
+      const base = Object.values(actual).some((value) => value.trim().length > 0) ? actual : datosVacios();
+      return precargarIdentificador(identificador, base);
+    });
     setErrores({});
     setMensajeError(null);
     setPaso("formulario");
@@ -177,6 +231,7 @@ export function useRegistroPublico(token: string) {
         decision: modo === "completar_perfil" ? "enlazar" : "crear",
         datos,
       });
+      clearDraft(token);
       setPaso("exito");
     } catch (error) {
       if (error instanceof RegistroLinkError && error.codigo === "REQUIERE_CONFIRMACION") {

@@ -8,7 +8,8 @@ import { AlertMessage } from "@/components/ui/AlertMessage";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
-import { Modal } from "@/components/ui/Modal";
+import { Select } from "@/components/ui/Select";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Table } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
 import { useAuth } from "@/hooks/useAuth";
@@ -18,13 +19,17 @@ import { vagosService } from "@/services/vagosService";
 import { inscripcionesVagoService } from "@/services/inscripcionesVagoService";
 import { toursService } from "@/services/toursService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
-import { softDeleteService } from "@/services/softDeleteService";
+import { softDeleteWithUndo } from "@/services/softDeleteFeedback";
+import { notify } from "@/services/notify";
 import { calculateAgeLabel, toValidDate } from "@/utils/dateValue";
 import { formatDui, formatPhone, normalizeDui, normalizePhone } from "@/utils/inputMasks";
 import { vagoFormSchema, type VagoFormValues } from "@/utils/validaciones";
 import type { NivelExperiencia } from "@/types/nivelExperiencia.types";
 import type { RelacionEmergencia } from "@/types/relacionEmergencia.types";
 import type { Vago } from "@/types/vago.types";
+import { VagoDetailModal } from "./components/VagoDetailModal";
+import { VagoFormModal } from "./components/VagoFormModal";
+import { VagoHistorialModal } from "./components/VagoHistorialModal";
 
 const defaultValues: VagoFormValues = {
   nombre: "",
@@ -77,7 +82,7 @@ export function VagosPage() {
   const [hasMore, setHasMore] = useState<boolean>(false);
   const [cursor, setCursor] = useState<QueryDocumentSnapshot<DocumentData> | undefined>(undefined);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [relacionesEmergencia, setRelacionesEmergencia] = useState<RelacionEmergencia[]>([]);
   const [nivelesExperiencia, setNivelesExperiencia] = useState<NivelExperiencia[]>([]);
   const [selectedVago, setSelectedVago] = useState<Vago | null>(null);
@@ -89,6 +94,7 @@ export function VagosPage() {
   const [isHistorialLoading, setIsHistorialLoading] = useState(false);
   const [filtroNivelId, setFiltroNivelId] = useState<string>("");
   const debounceTimerRef = useRef<number | null>(null);
+  const loadRequestIdRef = useRef(0);
 
   const form = useForm<VagoFormValues>({
     resolver: zodResolver(vagoFormSchema),
@@ -104,6 +110,7 @@ export function VagosPage() {
     nextCursor?: QueryDocumentSnapshot<DocumentData>,
     nivelFiltro?: string,
   ) => {
+    const requestId = ++loadRequestIdRef.current;
     const nivelActivo = nivelFiltro !== undefined ? nivelFiltro : filtroNivelId;
     try {
       if (nextCursor) {
@@ -119,6 +126,9 @@ export function VagosPage() {
         cursor: nextCursor,
         nivelExperienciaId: !hasSearch && nivelActivo ? nivelActivo : undefined,
       });
+      if (requestId !== loadRequestIdRef.current) {
+        return;
+      }
       let items = result.items;
       if (nivelActivo && hasSearch) {
         items = items.filter((v) => v.nivelExperienciaId === nivelActivo);
@@ -131,10 +141,15 @@ export function VagosPage() {
       setCursor(result.nextCursor);
       setHasMore(Boolean(result.nextCursor));
     } catch (error) {
+      if (requestId !== loadRequestIdRef.current) {
+        return;
+      }
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
-      setIsLoading(false);
-      setIsLoadingMore(false);
+      if (requestId === loadRequestIdRef.current) {
+        setIsLoading(false);
+        setIsLoadingMore(false);
+      }
     }
   };
 
@@ -163,20 +178,21 @@ export function VagosPage() {
     setErrorMessage(null);
     try {
       const rows = await inscripcionesVagoService.listByVagoId(vago.id);
-      const table: Array<[string, string, string, string, string, string]> = [];
-      for (const r of rows) {
-        const tour = await toursService.getById(r.tourId);
-        const ins = r.inscripcion;
-        const saldo = Math.max(ins.montoTotal - ins.montoPagado, 0);
-        table.push([
-          tour?.nombre ?? r.tourId,
-          tour ? new Date(tour.fechaInicio).toLocaleDateString("es-SV") : "—",
-          ins.montoTotal.toFixed(2),
-          ins.montoPagado.toFixed(2),
-          saldo.toFixed(2),
-          ins.estadoPago,
-        ]);
-      }
+      const table = await Promise.all(
+        rows.map(async (r) => {
+          const tour = await toursService.getById(r.tourId);
+          const ins = r.inscripcion;
+          const saldo = Math.max(ins.montoTotal - ins.montoPagado, 0);
+          return [
+            tour?.nombre ?? r.tourId,
+            tour ? new Date(tour.fechaInicio).toLocaleDateString("es-SV") : "—",
+            ins.montoTotal.toFixed(2),
+            ins.montoPagado.toFixed(2),
+            saldo.toFixed(2),
+            ins.estadoPago,
+          ] as [string, string, string, string, string, string];
+        }),
+      );
       setHistorialRows(table);
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
@@ -187,14 +203,12 @@ export function VagosPage() {
 
   const openCreateModal = () => {
     setSelectedVago(null);
-    setSuccessMessage(null);
     form.reset(defaultValues);
     setIsFormModalOpen(true);
   };
 
   const openEditModal = (vago: Vago) => {
     setSelectedVago(vago);
-    setSuccessMessage(null);
     form.reset({
       nombre: vago.nombre,
       apellido: vago.apellido,
@@ -225,8 +239,7 @@ export function VagosPage() {
   const onSubmit = form.handleSubmit(async (values) => {
     try {
       setErrorMessage(null);
-      setSuccessMessage(null);
-      const fechaNacimiento =
+        const fechaNacimiento =
         values.fechaNacimiento && values.fechaNacimiento.length > 0
           ? new Date(values.fechaNacimiento)
           : undefined;
@@ -248,14 +261,14 @@ export function VagosPage() {
       };
       if (selectedVago) {
         await vagosService.update(selectedVago.id, normalizedValues);
-        setSuccessMessage("Vago actualizado exitosamente.");
+        notify.success("Vago actualizado exitosamente.");
       } else {
         await vagosService.create({
           ...normalizedValues,
           activo: true,
           creadoPor: profile?.id ?? "sistema",
         });
-        setSuccessMessage("Vago registrado exitosamente.");
+        notify.success("Vago registrado exitosamente.");
       }
       closeFormModal();
       await loadVagos(searchTerm);
@@ -270,22 +283,33 @@ export function VagosPage() {
     }
 
     try {
+      setIsDeleting(true);
       setErrorMessage(null);
-      await softDeleteService.softDelete("vagos", vagoToDelete.id, {
-        usuarioId: profile?.id ?? "sistema",
-        usuarioEmail: profile?.email ?? "",
-      });
+      const deleted = vagoToDelete;
       setVagoToDelete(null);
-      setSuccessMessage("Vago eliminado del listado activo.");
-      await loadVagos(searchTerm);
+      await softDeleteWithUndo({
+        collection: "vagos",
+        docId: deleted.id,
+        context: {
+          usuarioId: profile?.id ?? "sistema",
+          usuarioEmail: profile?.email ?? "",
+        },
+        successMessage: "Vago eliminado del listado activo.",
+        onAfterChange: () => loadVagos(searchTerm),
+      });
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
+    } finally {
+      setIsDeleting(false);
     }
   };
 
+  const formErrorMessage =
+    isFormModalOpen ? errorMessage || form.formState.errors.root?.message || null : null;
+
   return (
     <>
-      <PageHeader title="Gestión de Vagos" description="Registro y búsqueda de vagos con Firestore en tiempo real." />
+      <PageHeader title="Gestión de Vagos" description="Registro y búsqueda de viajeros." />
       <Card>
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex flex-col gap-3 md:flex-row md:flex-wrap">
@@ -305,10 +329,11 @@ export function VagosPage() {
                 }}
               />
             </div>
-            <label className="flex flex-col gap-1 text-sm md:w-56">
-              <span>Filtrar por nivel</span>
-              <select
-                className="rounded-md border border-border px-3 py-2"
+            <div className="md:w-56">
+              <Select
+                label="Filtrar por nivel"
+                options={nivelesExperiencia.map((item) => ({ value: item.id, label: item.nombre }))}
+                placeholderOption="Todos"
                 value={filtroNivelId}
                 onChange={(event) => {
                   const value = event.target.value;
@@ -316,27 +341,19 @@ export function VagosPage() {
                   setCursor(undefined);
                   void loadVagos(searchTerm, undefined, value);
                 }}
-              >
-                <option value="">Todos</option>
-                {nivelesExperiencia.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
+              />
+            </div>
           </div>
           <Button onClick={openCreateModal}>Agregar vago</Button>
         </div>
         {errorMessage && !isFormModalOpen ? <AlertMessage type="error" message={errorMessage} className="mb-3" /> : null}
-        {successMessage ? <AlertMessage type="success" message={successMessage} className="mb-3" /> : null}
         {isLoading ? (
-          <p className="text-sm text-neutral">Cargando vagos...</p>
+          <p className="text-sm text-content-secondary">Cargando vagos...</p>
         ) : (
           <>
             <Table
               emptyMessage="No hay vagos registrados."
-              headers={["Nombre", "Teléfono", "Email", "Edad", "Acciones"]}
+              headers={["Nombre", "Teléfono", "Correo", "Edad", "Acciones"]}
               rows={vagos.map((vago) => ({
                 key: vago.id,
                 cells: [
@@ -345,10 +362,22 @@ export function VagosPage() {
                   vago.email ?? "—",
                   calculateAge(vago.fechaNacimiento),
                   <div key={`actions-${vago.id}`} className="flex flex-wrap items-center gap-1">
-                    <Button size="icon" type="button" variant="ghost" title="Historial" onClick={() => void openHistorial(vago)}>
-                      <History className="h-4 w-4" />
+                    <Button
+                      aria-label={`Historial de ${vago.nombre} ${vago.apellido}`}
+                      size="icon"
+                      type="button"
+                      variant="ghost"
+                      title="Historial"
+                      onClick={() => void openHistorial(vago)}
+                    >
+                      <History aria-hidden="true" size={16} strokeWidth={1.8} />
                     </Button>
-                    <TableActions onDelete={() => setVagoToDelete(vago)} onEdit={() => openEditModal(vago)} onView={() => setVagoDetail(vago)} />
+                    <TableActions
+                      deleteLabel="Desactivar"
+                      onDelete={() => setVagoToDelete(vago)}
+                      onEdit={() => openEditModal(vago)}
+                      onView={() => setVagoDetail(vago)}
+                    />
                   </div>,
                 ],
               }))}
@@ -363,220 +392,36 @@ export function VagosPage() {
           </>
         )}
       </Card>
-      <Modal
+      <VagoFormModal
         isOpen={isFormModalOpen}
+        isEditing={Boolean(selectedVago)}
+        form={form}
+        relacionesEmergencia={relacionesEmergencia}
+        nivelesExperiencia={nivelesExperiencia}
+        selectedRelationId={selectedRelationId}
+        selectedExperienceId={selectedExperienceId}
+        errorMessage={formErrorMessage}
         onClose={closeFormModal}
-        size="lg"
-        fullScreenOnMobile
-        title={selectedVago ? "Editar vago" : "Agregar vago"}
-      >
-        <form className="space-y-3" onSubmit={(event) => void onSubmit(event)}>
-          {/* Error dentro del modal para no tapar el contenido */}
-          {errorMessage && isFormModalOpen ? (
-            <AlertMessage type="error" message={errorMessage} />
-          ) : null}
-          {form.formState.errors.root?.message ? (
-            <AlertMessage type="error" message={form.formState.errors.root.message} />
-          ) : null}
-          <div className="grid gap-3 md:grid-cols-2">
-            <Input isRequired label="Nombre" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
-            <Input isRequired label="Apellido" {...form.register("apellido")} error={form.formState.errors.apellido?.message} />
-            <Input
-              label="Email (opcional)"
-              type="email"
-              autoComplete="email"
-              {...form.register("email")}
-              error={form.formState.errors.email?.message}
-            />
-            <Input
-              isRequired
-              label="Teléfono"
-              hint="8 dígitos, por ejemplo 7012-3456"
-              type="tel"
-              inputMode="tel"
-              mask={formatPhone}
-              {...form.register("telefono")}
-              error={form.formState.errors.telefono?.message}
-            />
-            <Input
-              label="WhatsApp (opcional)"
-              type="tel"
-              inputMode="tel"
-              mask={formatPhone}
-              {...form.register("telefonoWhatsapp")}
-              error={form.formState.errors.telefonoWhatsapp?.message}
-            />
-            <Input label="DUI (opcional)" mask={formatDui} {...form.register("dui")} error={form.formState.errors.dui?.message} />
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Género (opcional)</span>
-              <select className="rounded-md border border-border px-3 py-2" {...form.register("genero")}>
-                <option value="">Seleccionar...</option>
-                <option value="masculino">Masculino</option>
-                <option value="femenino">Femenino</option>
-                <option value="otro">Otro</option>
-              </select>
-            </label>
-            <Input label="Fecha de nacimiento" type="date" {...form.register("fechaNacimiento")} />
-            <Input
-              label="Contacto de emergencia (opcional)"
-              {...form.register("contactoEmergenciaNombre")}
-              error={form.formState.errors.contactoEmergenciaNombre?.message}
-            />
-            <input type="hidden" {...form.register("contactoEmergenciaRelacion")} />
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Relación contacto emergencia (opcional)</span>
-              <select
-                className="rounded-md border border-border px-3 py-2"
-                value={selectedRelationId}
-                onChange={(event) => {
-                  const selected = relacionesEmergencia.find((item) => item.id === event.target.value);
-                  form.setValue("contactoEmergenciaRelacionId", event.target.value);
-                  form.setValue("contactoEmergenciaRelacion", selected?.nombre ?? "");
-                }}
-              >
-                <option value="">Selecciona una relación</option>
-                {relacionesEmergencia.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <Input
-              label="Teléfono emergencia (opcional)"
-              mask={formatPhone}
-              {...form.register("contactoEmergenciaTel")}
-              error={form.formState.errors.contactoEmergenciaTel?.message}
-            />
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Nivel de experiencia (opcional)</span>
-              <select
-                className="rounded-md border border-border px-3 py-2"
-                value={selectedExperienceId}
-                onChange={(event) => {
-                  const selected = nivelesExperiencia.find((item) => item.id === event.target.value);
-                  form.setValue("nivelExperienciaId", event.target.value);
-                  form.setValue("nivelExperiencia", selected?.nombre ?? "");
-                }}
-              >
-                <option value="">Selecciona un nivel</option>
-                {nivelesExperiencia.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.nombre}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Restricciones médicas o físicas</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("restriccionesMedicas")} />
-            </label>
-            <label className="flex flex-col gap-1 text-sm md:col-span-2">
-              <span>Notas internas</span>
-              <textarea className="min-h-20 rounded-md border border-border px-3 py-2" {...form.register("notasInternas")} />
-            </label>
-          </div>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={closeFormModal}>
-              Cancelar
-            </Button>
-            <Button disabled={form.formState.isSubmitting} type="submit">
-              {form.formState.isSubmitting ? "Guardando..." : selectedVago ? "Actualizar vago" : "Guardar vago"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-      <Modal
-        isOpen={Boolean(historialVago)}
+        onSubmit={(event) => void onSubmit(event)}
+      />
+      <VagoHistorialModal
+        vago={historialVago}
+        rows={historialRows}
+        isLoading={isHistorialLoading}
         onClose={() => setHistorialVago(null)}
-        size="lg"
-        fullScreenOnMobile
-        title={historialVago ? `Historial — ${historialVago.nombre} ${historialVago.apellido}` : "Historial"}
-      >
-        {isHistorialLoading ? <p className="text-sm text-neutral">Cargando...</p> : null}
-        <Table
-          emptyMessage="No hay inscripciones registradas."
-          headers={["Tour", "Fecha tour", "Monto total", "Pagado", "Saldo", "Estado pago"]}
-          mobilePageSize={5}
-          rows={historialRows}
-        />
-      </Modal>
-      <Modal isOpen={Boolean(vagoToDelete)} onClose={() => setVagoToDelete(null)} size="sm" title="Eliminar vago">
-        <p className="text-sm text-textDark">
-          Se marcará como inactivo a {vagoToDelete?.nombre} {vagoToDelete?.apellido}. El historial asociado se conservará.
-        </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setVagoToDelete(null)}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={() => void handleDelete()}>
-            Eliminar
-          </Button>
-        </div>
-      </Modal>
-      <Modal isOpen={Boolean(vagoDetail)} onClose={() => setVagoDetail(null)} size="md" title="Detalles del vago">
-        {vagoDetail ? (
-          <div className="grid gap-y-4 gap-x-6 sm:grid-cols-2 text-sm text-textDark">
-            <div>
-              <p className="font-semibold text-neutral">Nombre completo</p>
-              <p>{vagoDetail.nombre} {vagoDetail.apellido}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">DUI</p>
-              <p>{vagoDetail.dui ? formatDui(vagoDetail.dui) : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Teléfono</p>
-              <p>{vagoDetail.telefono ? formatPhone(vagoDetail.telefono) : "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">WhatsApp</p>
-              <p>{vagoDetail.telefonoWhatsapp ? formatPhone(vagoDetail.telefonoWhatsapp) : "—"}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Email</p>
-              <p className="break-all">{vagoDetail.email ?? "—"}</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Edad / Fecha Nac.</p>
-              <p>{calculateAge(vagoDetail.fechaNacimiento)} años ({vagoDetail.fechaNacimiento ? toDateInputValue(vagoDetail.fechaNacimiento) : "—"})</p>
-            </div>
-            <div>
-              <p className="font-semibold text-neutral">Género</p>
-              <p className="capitalize">{vagoDetail.genero || "—"}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Nivel Experiencia</p>
-              <p className="capitalize">{vagoDetail.nivelExperiencia ?? "—"}</p>
-            </div>
-            <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Contacto Emergencia</p>
-              <p>
-                {vagoDetail.contactoEmergenciaNombre || vagoDetail.contactoEmergenciaTel
-                  ? `${vagoDetail.contactoEmergenciaNombre ?? "—"} (${vagoDetail.contactoEmergenciaRelacion ?? "—"}) - ${
-                      vagoDetail.contactoEmergenciaTel ? formatPhone(vagoDetail.contactoEmergenciaTel) : "—"
-                    }`
-                  : "—"}
-              </p>
-            </div>
-            {vagoDetail.restriccionesMedicas ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-danger">Restricciones médicas</p>
-                <p className="whitespace-pre-wrap">{vagoDetail.restriccionesMedicas}</p>
-              </div>
-            ) : null}
-            {vagoDetail.notasInternas ? (
-              <div className="sm:col-span-2">
-                <p className="font-semibold text-neutral">Notas internas</p>
-                <p className="whitespace-pre-wrap">{vagoDetail.notasInternas}</p>
-              </div>
-            ) : null}
-          </div>
-        ) : null}
-        <div className="mt-6 flex justify-end">
-          <Button variant="ghost" onClick={() => setVagoDetail(null)}>Cerrar</Button>
-        </div>
-      </Modal>
+      />
+      <ConfirmDialog
+        confirmLabel="Desactivar"
+        confirmingLabel="Desactivando..."
+        isConfirming={isDeleting}
+        isDestructive
+        isOpen={Boolean(vagoToDelete)}
+        message={`Se marcará como inactivo a ${vagoToDelete?.nombre ?? ""} ${vagoToDelete?.apellido ?? ""}. El historial se conserva.`}
+        title="Desactivar vago"
+        onCancel={() => setVagoToDelete(null)}
+        onConfirm={() => void handleDelete()}
+      />
+      <VagoDetailModal vago={vagoDetail} onClose={() => setVagoDetail(null)} />
     </>
   );
 }

@@ -1,32 +1,26 @@
 import { Suspense, useEffect, useState } from "react";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
+import { Spinner } from "@/components/ui/Spinner";
+import { useDocumentMeta } from "@/hooks/useDocumentMeta";
+import { getPanelRouteMeta } from "@/router/routeMeta";
+import { MAIN_CONTENT_ID } from "./layoutIds";
 import { LayoutProvider, useLayoutModalPortal } from "./LayoutContext";
 import { Sidebar } from "./Sidebar";
 import { TopBar } from "./TopBar";
 
-export function Layout() {
-  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
-
+function useBodyScrollLock(isLocked: boolean): void {
   useEffect(() => {
-    if (typeof document === "undefined") {
-      return;
-    }
-    document.body.style.overflow = isMobileMenuOpen ? "hidden" : "";
+    document.body.style.overflow = isLocked ? "hidden" : "";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [isMobileMenuOpen]);
+  }, [isLocked]);
+}
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        setIsMobileMenuOpen(false);
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+export function Layout() {
+  const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
+  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState<boolean>(false);
+  useBodyScrollLock(isMobileMenuOpen);
 
   return (
     <LayoutProvider>
@@ -49,6 +43,17 @@ interface LayoutShellProps {
   onOpenMobileMenu: () => void;
 }
 
+function SkipToContentLink() {
+  return (
+    <a
+      className="sr-only z-[60] rounded-md bg-brand px-4 py-2 text-sm font-semibold text-on-accent focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:outline-none focus:ring-2 focus:ring-accent focus:ring-offset-2"
+      href={`#${MAIN_CONTENT_ID}`}
+    >
+      Saltar al contenido
+    </a>
+  );
+}
+
 function LayoutShell({
   isSidebarCollapsed,
   isMobileMenuOpen,
@@ -57,24 +62,26 @@ function LayoutShell({
   onOpenMobileMenu,
 }: LayoutShellProps) {
   const modalPortalRef = useLayoutModalPortal();
+  const { pathname } = useLocation();
+  useDocumentMeta(getPanelRouteMeta(pathname));
 
   return (
     <div className="flex min-h-screen bg-surface font-body">
-      <Sidebar
-        isCollapsed={isSidebarCollapsed}
-        isMobileOpen={isMobileMenuOpen}
-        onCloseMobile={onCloseMobile}
-      />
+      <SkipToContentLink />
+      <Sidebar isCollapsed={isSidebarCollapsed} isMobileOpen={isMobileMenuOpen} onCloseMobile={onCloseMobile} />
       <div ref={modalPortalRef} className="relative flex min-w-0 flex-1 flex-col">
         <TopBar
+          isMobileMenuOpen={isMobileMenuOpen}
           isSidebarCollapsed={isSidebarCollapsed}
-          onToggleSidebar={onToggleSidebar}
           onOpenMobileMenu={onOpenMobileMenu}
+          onToggleSidebar={onToggleSidebar}
         />
-        <main className="min-w-0 flex-1 overflow-x-hidden p-3 sm:p-4 lg:p-6">
+        <main className="min-w-0 flex-1 overflow-x-hidden p-3 outline-none sm:p-4 lg:p-6" id={MAIN_CONTENT_ID} tabIndex={-1}>
           <Suspense
             fallback={
-              <div className="p-8 text-sm text-textDark">Cargando módulo...</div>
+              <div className="flex justify-center p-8">
+                <Spinner label="Cargando..." />
+              </div>
             }
           >
             <Outlet />

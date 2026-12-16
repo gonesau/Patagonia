@@ -8,7 +8,7 @@ const registroLinkCore_js_1 = require("../registro/registroLinkCore.js");
 const registroLinkHttp_js_1 = require("./registroLinkHttp.js");
 const publico = { invoker: "public" };
 exports.crearLinkRegistroCallable = (0, https_1.onCall)(async (request) => {
-    const uid = (0, registroLinkHttp_js_1.exigirAdmin)(request);
+    const uid = await (0, registroLinkHttp_js_1.exigirAdmin)(request);
     const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
     if (!tourId) {
         throw new https_1.HttpsError("invalid-argument", "tourId es obligatorio.");
@@ -32,7 +32,7 @@ exports.crearLinkRegistroCallable = (0, https_1.onCall)(async (request) => {
     }
 });
 exports.listarLinksRegistro = (0, https_1.onCall)(async (request) => {
-    (0, registroLinkHttp_js_1.exigirAdmin)(request);
+    await (0, registroLinkHttp_js_1.exigirAdmin)(request);
     const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
     if (!tourId) {
         throw new https_1.HttpsError("invalid-argument", "tourId es obligatorio.");
@@ -42,7 +42,7 @@ exports.listarLinksRegistro = (0, https_1.onCall)(async (request) => {
     return { links: links.map((item) => (0, registroLinkCore_js_1.resumenLink)(item, ahora)) };
 });
 exports.revocarLinkRegistro = (0, https_1.onCall)(async (request) => {
-    (0, registroLinkHttp_js_1.exigirAdmin)(request);
+    await (0, registroLinkHttp_js_1.exigirAdmin)(request);
     const token = typeof request.data?.token === "string" ? request.data.token : "";
     if (!token) {
         throw new https_1.HttpsError("invalid-argument", "token es obligatorio.");

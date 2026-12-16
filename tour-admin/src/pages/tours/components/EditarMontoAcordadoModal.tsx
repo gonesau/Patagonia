@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
 import { Modal } from "@/components/ui/Modal";
 import type { Inscripcion } from "@/types/inscripcion.types";
+import type { SubmitResult } from "@/types/submitResult.types";
 
 interface EditarMontoAcordadoModalProps {
   isOpen: boolean;
@@ -11,7 +12,7 @@ interface EditarMontoAcordadoModalProps {
   precioSugerido?: number;
   isSubmitting: boolean;
   onClose: () => void;
-  onSubmit: (inscripcionId: string, nuevoMonto: number) => Promise<boolean>;
+  onSubmit: (inscripcionId: string, nuevoMonto: number) => Promise<SubmitResult>;
 }
 
 type EditarMontoAcordadoContentProps = Omit<EditarMontoAcordadoModalProps, "isOpen" | "inscripcion"> & {
@@ -48,10 +49,12 @@ function EditarMontoAcordadoContent({ inscripcion, precioSugerido, isSubmitting,
       setLocalError(`El monto no puede ser menor a lo ya cobrado ($${montoCobrado.toFixed(2)}).`);
       return;
     }
-    const success = await onSubmit(inscripcion.id, monto);
-    if (success) {
-      onClose();
+    const result = await onSubmit(inscripcion.id, monto);
+    if (!result.ok) {
+      setLocalError(result.errorMessage);
+      return;
     }
+    onClose();
   };
 
   return (

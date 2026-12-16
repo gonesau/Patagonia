@@ -74,7 +74,7 @@ export function HistorialPagosPanel({ pagos, devoluciones, inscripciones }: Hist
             movimiento.fecha.toLocaleDateString("es-SV"),
             movimiento.comprobanteUrl ? (
               <a
-                className="text-primary underline-offset-2 hover:underline"
+                className="text-accent underline-offset-2 hover:underline"
                 href={movimiento.comprobanteUrl}
                 rel="noreferrer"
                 target="_blank"

@@ -1,7 +1,11 @@
+import { useEffect } from "react";
 import { CalendarDays } from "lucide-react";
 import { useParams } from "react-router-dom";
 import { AlertMessage } from "@/components/ui/AlertMessage";
+import { Button } from "@/components/ui/Button";
 import { Spinner } from "@/components/ui/Spinner";
+import { useDocumentMeta } from "@/hooks/useDocumentMeta";
+import type { DocumentMeta } from "@/utils/documentMeta";
 import { PasoConfirmar } from "./components/PasoConfirmar";
 import { PasoExito } from "./components/PasoExito";
 import { PasoFormulario } from "./components/PasoFormulario";
@@ -16,6 +20,22 @@ const HITO_POR_PASO: Partial<Record<PasoRegistro, number>> = {
   formulario: 1,
   exito: 2,
 };
+
+const CONTACTO_SOPORTE_EMAIL = "hola@soyvago.com";
+
+function buildRegistroMeta(paso: PasoRegistro, tour: TourRegistroResumen): DocumentMeta {
+  if (paso === "error") {
+    return { title: "Enlace no disponible", shouldIndex: false };
+  }
+  if (!tour.nombre) {
+    return { title: "Inscripción al tour", shouldIndex: false };
+  }
+  return {
+    title: `Inscripción a ${tour.nombre}`,
+    description: `Inscribite a ${tour.nombre}${tour.fecha ? ` del ${tour.fecha}` : ""} con SoyVago en pocos pasos.`,
+    shouldIndex: false,
+  };
+}
 
 function TourEncabezado({ tour }: { tour: TourRegistroResumen }) {
   return (
@@ -36,6 +56,15 @@ export function RegistroPublicoPage() {
   const { token = "" } = useParams();
   const registro = useRegistroPublico(token);
   const hitoActual = HITO_POR_PASO[registro.paso];
+  useDocumentMeta(buildRegistroMeta(registro.paso, registro.tour));
+
+  useEffect(() => {
+    if (registro.paso === "cargando") {
+      return;
+    }
+    const heading = document.querySelector<HTMLHeadingElement>("[data-registro-step-heading]");
+    heading?.focus();
+  }, [registro.paso]);
 
   const renderPaso = () => {
     switch (registro.paso) {
@@ -98,11 +127,23 @@ export function RegistroPublicoPage() {
     return (
       <main className="theme-adaptive min-h-screen bg-surface px-4 py-10 text-content">
         <section className="mx-auto w-full max-w-lg space-y-3 rounded-xl border border-separator bg-card p-6 shadow-sm">
-          <h1 className="font-heading text-xl text-content">Este enlace no está disponible</h1>
+          <h1 className="font-heading text-xl text-content" data-registro-step-heading tabIndex={-1}>
+            Este enlace no está disponible
+          </h1>
           <AlertMessage message={registro.mensajeError ?? "No pudimos abrir el enlace."} type="error" />
           <p className="text-sm text-content-secondary">
             Puede que el enlace haya vencido o ya no tenga cupos. Pedile a quien organiza el tour un enlace nuevo.
           </p>
+          <Button
+            className="w-full"
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              window.location.href = `mailto:${CONTACTO_SOPORTE_EMAIL}?subject=${encodeURIComponent("Ayuda con enlace de inscripción SoyVago")}`;
+            }}
+          >
+            Contactar a SoyVago
+          </Button>
         </section>
       </main>
     );

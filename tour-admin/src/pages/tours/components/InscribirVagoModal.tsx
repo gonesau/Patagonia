@@ -8,6 +8,7 @@ import { Select } from "@/components/ui/Select";
 import { vagosService } from "@/services/vagosService";
 import type { Vago } from "@/types/vago.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
+import type { SubmitResult } from "@/types/submitResult.types";
 
 export interface InscripcionPanelSubmitPayload {
   vago: Vago;
@@ -27,7 +28,7 @@ interface InscribirVagoModalProps {
   isSubmitting: boolean;
   isReadOnly: boolean;
   paymentMethods: MetodoPagoCatalogo[];
-  onSubmit: (payload: InscripcionPanelSubmitPayload) => Promise<boolean>;
+  onSubmit: (payload: InscripcionPanelSubmitPayload) => Promise<SubmitResult>;
 }
 
 function describeEstadoPago(anticipo: number, total: number): {
@@ -35,12 +36,12 @@ function describeEstadoPago(anticipo: number, total: number): {
   badgeClass: string;
 } {
   if (anticipo <= 0) {
-    return { label: "Pago Pendiente", badgeClass: "bg-red-100 text-red-900" };
+    return { label: "Pago Pendiente", badgeClass: "bg-signal-danger/10 text-signal-danger" };
   }
   if (anticipo >= total) {
-    return { label: "Pago Completado", badgeClass: "bg-emerald-100 text-emerald-900" };
+    return { label: "Pago Completado", badgeClass: "bg-signal-success/10 text-signal-success" };
   }
-  return { label: "Pago Parcial", badgeClass: "bg-amber-100 text-amber-900" };
+  return { label: "Pago Parcial", badgeClass: "bg-signal-warning-fill/20 text-signal-warning" };
 }
 
 function vagoToOption(vago: Vago): AutocompleteOption {
@@ -149,20 +150,22 @@ export function InscribirVagoModal({
           }
         : null,
     };
-    const success = await onSubmit(payload);
-    if (success) {
-      handleClose();
+    const result = await onSubmit(payload);
+    if (!result.ok) {
+      setLocalError(result.errorMessage);
+      return;
     }
+    handleClose();
   };
 
   const disableForm = isSubmitting || isReadOnly || cuposDisponibles <= 0;
 
   return (
-    <Modal isOpen={isOpen} onClose={handleClose} title="Inscribir Vago" size="md">
-      <p className="mb-3 text-sm text-neutral">Cupos disponibles: {cuposDisponibles}</p>
+    <Modal isOpen={isOpen} onClose={handleClose} title="Inscribir vago" size="md">
+      <p className="mb-3 text-sm text-content-secondary">Cupos disponibles: {cuposDisponibles}</p>
 
       {isReadOnly ? (
-        <p className="text-sm text-neutral">Solo lectura: tu rol no puede inscribir vagos.</p>
+        <p className="text-sm text-content-secondary">Solo lectura: tu rol no puede inscribir vagos.</p>
       ) : (
         <div className="flex flex-col gap-3">
           <Autocomplete
@@ -186,11 +189,11 @@ export function InscribirVagoModal({
             value={montoTotal}
           />
 
-          <div className="rounded-md border border-dashed border-border bg-surface p-3">
-            <p className="mb-2 text-sm font-semibold text-textDark">
+          <div className="rounded-md border border-dashed border-separator bg-surface p-3">
+            <p className="mb-2 text-sm font-semibold text-content">
               Pago inicial (opcional)
             </p>
-            <p className="mb-3 text-xs text-neutral">
+            <p className="mb-3 text-xs text-content-secondary">
               Dejá el monto en 0 para inscribir sin pago. El estado se calcula automáticamente.
             </p>
 
@@ -233,8 +236,8 @@ export function InscribirVagoModal({
           </div>
 
           {montoTotal > 0 ? (
-            <div className="flex items-center justify-between rounded-md bg-primary/5 px-3 py-2 text-sm">
-              <span className="text-neutral">Estado al inscribir:</span>
+            <div className="flex items-center justify-between rounded-md bg-accent/5 px-3 py-2 text-sm">
+              <span className="text-content-secondary">Estado al inscribir:</span>
               <span
                 className={`rounded px-2 py-0.5 text-xs font-semibold ${estadoPago.badgeClass}`}
               >

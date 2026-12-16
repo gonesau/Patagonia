@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ShoppingCart } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { AlertMessage } from "@/components/ui/AlertMessage";
@@ -7,15 +7,16 @@ import { Spinner } from "@/components/ui/Spinner";
 import { Card } from "@/components/ui/Card";
 import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/hooks/useAuth";
+import { invalidateComprasQueries } from "@/hooks/queries/invalidateEntityQueries";
+import { useCategoriasCompraActivasQuery } from "@/hooks/queries/useCatalogQueries";
+import { useComprasAllQuery } from "@/hooks/queries/useComprasQueries";
 import { ComprasCharts } from "@/pages/compras/components/ComprasCharts";
 import { ComprasPanel } from "@/pages/tours/components/ComprasPanel";
 import { KpiCard } from "@/pages/dashboard/components/KpiCard";
-import { categoriasCompraService } from "@/services/categoriasCompraService";
 import { comprasService } from "@/services/comprasService";
 import { toursService } from "@/services/toursService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import type { Compra } from "@/types/compra.types";
-import type { CategoriaCompra } from "@/types/categoriaCompra.types";
 import type { TourOcurrencia } from "@/types/tour.types";
 
 function startOfCurrentMonth(): Date {
@@ -30,14 +31,22 @@ function endOfCurrentMonth(): Date {
 
 export function ComprasPage() {
   const { profile } = useAuth();
+  const comprasQuery = useComprasAllQuery();
+  const categoriasQuery = useCategoriasCompraActivasQuery();
+  const todasCompras = useMemo(() => comprasQuery.data ?? [], [comprasQuery.data]);
+  const categorias = categoriasQuery.data ?? [];
   const [tours, setTours] = useState<TourOcurrencia[]>([]);
   const [selectedTourId, setSelectedTourId] = useState<string>("");
-  const [categorias, setCategorias] = useState<CategoriaCompra[]>([]);
-  const [todasCompras, setTodasCompras] = useState<Compra[]>([]);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
+  const queryErrorMessage =
+    comprasQuery.error || categoriasQuery.error
+      ? toServiceErrorMessage(comprasQuery.error ?? categoriasQuery.error)
+      : null;
+  const errorMessage = actionErrorMessage ?? queryErrorMessage;
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isToursLoading, setIsToursLoading] = useState<boolean>(true);
   const [isRegistrarOpen, setIsRegistrarOpen] = useState<boolean>(false);
+  const isLoading = isToursLoading || comprasQuery.isLoading || categoriasQuery.isLoading;
 
   const comprasGenerales = useMemo(
     () => todasCompras.filter((c) => c.tourId == null || c.tourId === ""),
@@ -72,31 +81,19 @@ export function ComprasPage() {
     };
   }, [todasCompras]);
 
-  const reloadLists = useCallback(async () => {
-    const [all, cats] = await Promise.all([comprasService.listAll(), categoriasCompraService.listActive()]);
-    setTodasCompras(all);
-    setCategorias(cats);
-  }, []);
-
   useEffect(() => {
-    const load = async () => {
+    const loadTours = async () => {
       try {
-        setErrorMessage(null);
-        const [toursData, all, cats] = await Promise.all([
-          toursService.list(),
-          comprasService.listAll(),
-          categoriasCompraService.listActive(),
-        ]);
+        setActionErrorMessage(null);
+        const toursData = await toursService.list();
         setTours(toursData.sort((a, b) => new Date(b.fechaInicio).getTime() - new Date(a.fechaInicio).getTime()));
-        setTodasCompras(all);
-        setCategorias(cats);
       } catch (error) {
-        setErrorMessage(toServiceErrorMessage(error));
+        setActionErrorMessage(toServiceErrorMessage(error));
       } finally {
-        setIsLoading(false);
+        setIsToursLoading(false);
       }
     };
-    void load();
+    void loadTours();
   }, []);
 
   const createCompra = async (payload: Omit<Compra, "id" | "creadoEn" | "actualizadoEn">) => {
@@ -105,11 +102,11 @@ export function ComprasPage() {
     }
     try {
       setIsSubmitting(true);
-      setErrorMessage(null);
+      setActionErrorMessage(null);
       await comprasService.create(payload);
-      await reloadLists();
+      await invalidateComprasQueries();
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -124,11 +121,11 @@ export function ComprasPage() {
     }
     try {
       setIsSubmitting(true);
-      setErrorMessage(null);
+      setActionErrorMessage(null);
       await comprasService.update(compraId, payload);
-      await reloadLists();
+      await invalidateComprasQueries();
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -140,11 +137,11 @@ export function ComprasPage() {
     }
     try {
       setIsSubmitting(true);
-      setErrorMessage(null);
+      setActionErrorMessage(null);
       await comprasService.remove(compra, { usuarioId: profile.id, usuarioEmail: profile.email });
-      await reloadLists();
+      await invalidateComprasQueries();
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     } finally {
       setIsSubmitting(false);
     }
@@ -175,19 +172,19 @@ export function ComprasPage() {
         <>
           <div className="mb-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             <KpiCard
-              icon={<ShoppingCart className="h-4 w-4" />}
+              icon={<ShoppingCart aria-hidden="true" size={16} strokeWidth={1.8} />}
               label="Gasto del mes"
               value={currency.format(kpis.totalMes)}
               sub={`${kpis.countMes} compra(s) en el mes actual`}
             />
             <KpiCard
-              icon={<ShoppingCart className="h-4 w-4" />}
+              icon={<ShoppingCart aria-hidden="true" size={16} strokeWidth={1.8} />}
               label="Total histórico"
               value={currency.format(kpis.totalHistorico)}
               sub={`${kpis.totalItems} registro(s)`}
             />
             <KpiCard
-              icon={<ShoppingCart className="h-4 w-4" />}
+              icon={<ShoppingCart aria-hidden="true" size={16} strokeWidth={1.8} />}
               label="Promedio por registro"
               value={
                 kpis.totalItems > 0 ? currency.format(kpis.totalHistorico / kpis.totalItems) : currency.format(0)

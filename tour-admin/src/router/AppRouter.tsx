@@ -1,12 +1,16 @@
-import { lazy } from "react";
+import { lazy, Suspense } from "react";
 import { RouterProvider, createBrowserRouter } from "react-router-dom";
 import { Layout } from "@/components/layout/Layout";
 import { LoginPage } from "@/pages/auth/LoginPage";
 import { AccessDeniedPage } from "@/pages/auth/AccessDeniedPage";
-import { RegistroPublicoPage } from "@/pages/registro/RegistroPublicoPage";
+import { NotFoundPage } from "@/pages/errors/NotFoundPage";
 import { RouteErrorFallback } from "@/components/errors/RouteErrorFallback";
+import { Spinner } from "@/components/ui/Spinner";
 import { HomeRedirect, ProtectedRoute } from "./routeGuards";
 
+const RegistroPublicoPage = lazy(() =>
+  import("@/pages/registro/RegistroPublicoPage").then((m) => ({ default: m.RegistroPublicoPage })),
+);
 const DashboardPage = lazy(() =>
   import("@/pages/dashboard/DashboardPage").then((m) => ({ default: m.DashboardPage })),
 );
@@ -42,11 +46,28 @@ const AdministracionPage = lazy(() =>
     default: m.AdministracionPage,
   })),
 );
+const RolesPage = lazy(() =>
+  import("@/pages/roles/RolesPage").then((m) => ({ default: m.RolesPage })),
+);
 
 const router = createBrowserRouter([
   { path: "/login", element: <LoginPage />, errorElement: <RouteErrorFallback /> },
   { path: "/acceso-denegado", element: <AccessDeniedPage />, errorElement: <RouteErrorFallback /> },
-  { path: "/registro/:token", element: <RegistroPublicoPage />, errorElement: <RouteErrorFallback /> },
+  {
+    path: "/registro/:token",
+    element: (
+      <Suspense
+        fallback={
+          <main className="theme-adaptive flex min-h-screen items-center justify-center bg-surface px-4 text-content">
+            <Spinner label="Abriendo tu enlace de inscripción..." />
+          </main>
+        }
+      >
+        <RegistroPublicoPage />
+      </Suspense>
+    ),
+    errorElement: <RouteErrorFallback />,
+  },
   {
     element: <ProtectedRoute />,
     errorElement: <RouteErrorFallback />,
@@ -56,31 +77,59 @@ const router = createBrowserRouter([
         errorElement: <RouteErrorFallback />,
         children: [
           { path: "/", element: <HomeRedirect /> },
-          { path: "/tours", element: <ToursPage /> },
-          { path: "/calendario", element: <CalendarioPage /> },
           {
-            element: <ProtectedRoute roles={["admin", "guia"]} />,
-            children: [
-              { path: "/dashboard", element: <DashboardPage /> },
-              { path: "/vagos", element: <VagosPage /> },
-              { path: "/transporte", element: <TransportePage /> },
-            ],
+            element: <ProtectedRoute resource="tours" />,
+            children: [{ path: "/tours", element: <ToursPage /> }],
           },
           {
-            element: <ProtectedRoute roles={["admin"]} />,
-            children: [
-              { path: "/guias", element: <GuiasPage /> },
-              { path: "/plantillas", element: <PlantillasPage /> },
-              { path: "/compras", element: <ComprasPage /> },
-              { path: "/reportes", element: <ReportesPage /> },
-              { path: "/administracion", element: <AdministracionPage /> },
-              { path: "/configuracion", element: <ConfiguracionPage /> },
-            ],
+            element: <ProtectedRoute resource="calendario" />,
+            children: [{ path: "/calendario", element: <CalendarioPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="dashboard" />,
+            children: [{ path: "/dashboard", element: <DashboardPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="vagos" />,
+            children: [{ path: "/vagos", element: <VagosPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="transporte" />,
+            children: [{ path: "/transporte", element: <TransportePage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="guias" />,
+            children: [{ path: "/guias", element: <GuiasPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="plantillas" />,
+            children: [{ path: "/plantillas", element: <PlantillasPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="compras" />,
+            children: [{ path: "/compras", element: <ComprasPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="reportes" />,
+            children: [{ path: "/reportes", element: <ReportesPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="administracion" />,
+            children: [{ path: "/administracion", element: <AdministracionPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="roles" />,
+            children: [{ path: "/roles", element: <RolesPage /> }],
+          },
+          {
+            element: <ProtectedRoute resource="configuracion" />,
+            children: [{ path: "/configuracion", element: <ConfiguracionPage /> }],
           },
         ],
       },
     ],
   },
+  { path: "*", element: <NotFoundPage /> },
 ]);
 
 export function AppRouter() {

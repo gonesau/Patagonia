@@ -3,20 +3,24 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { PageHeader } from "@/components/layout/PageHeader";
-import { Input } from "@/components/ui/Input";
+import { Select, type SelectOption } from "@/components/ui/Select";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
-import { MultiSelectChips, type MultiSelectOption } from "@/components/ui/MultiSelectChips";
+import type { MultiSelectOption } from "@/components/ui/MultiSelectChips";
 import { useAuth } from "@/hooks/useAuth";
 import { usePermissions } from "@/hooks/usePermissions";
+import { invalidateOperationalQueries } from "@/hooks/queries/invalidateEntityQueries";
 import { toursService } from "@/services/toursService";
-import { softDeleteService } from "@/services/softDeleteService";
+import { softDeleteWithUndo } from "@/services/softDeleteFeedback";
+import { notify } from "@/services/notify";
 import { transporteService } from "@/services/transporteService";
 import { uploadAdminFile } from "@/services/storageUploadService";
 import { comprasService } from "@/services/comprasService";
 import { tourFormSchema, type TourFormValues } from "@/utils/validaciones";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import { AlertMessage } from "@/components/ui/AlertMessage";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { Spinner } from "@/components/ui/Spinner";
 import { findGuiaIdsWithTourConflict, plantillaSnapshotForTour } from "@/utils/tourScheduling.utils";
 import {
   OPCIONES_CATEGORIA_TOUR,
@@ -28,6 +32,7 @@ import { getEstadoTour } from "@/types/estadoTour.types";
 import type { Transporte } from "@/types/transporte.types";
 import { TourListPanel } from "./components/TourListPanel";
 import { TourOperacionesPanel } from "./components/TourOperacionesPanel";
+import { TourFormModal } from "./components/TourFormModal";
 import { InscribirVagoModal, type InscripcionPanelSubmitPayload } from "./components/InscribirVagoModal";
 import { LinkRegistroPanel } from "./components/LinkRegistroPanel";
 import { VagosInscritosPanel } from "./components/VagosInscritosPanel";
@@ -42,11 +47,17 @@ import {
   type RegistrarDevolucionModalSubmitPayload,
 } from "./components/RegistrarDevolucionModal";
 import type { ComprobanteAdjunto } from "@/types/comprobante.types";
+import { submitFailure, type SubmitResult } from "@/types/submitResult.types";
 import { useToursPageState } from "./hooks/useToursPageState";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import { buildTourVagosReport } from "@/utils/tourReportBuilder";
 import { generateTourVagosPdf } from "@/utils/pdf.utils";
 import { configuracionService } from "@/services/configuracionService";
+
+const CATEGORIA_TOUR_OPTIONS: SelectOption[] = OPCIONES_CATEGORIA_TOUR.map((opcion) => ({
+  value: opcion.clave,
+  label: opcion.etiqueta,
+}));
 
 const defaultValues: TourFormValues = {
   plantillaId: "",
@@ -85,8 +96,9 @@ function addDays(base: Date, days: number): Date {
 
 export function ToursPage() {
   const { profile } = useAuth();
-  const { canViewFinancial } = usePermissions();
-  const isAdmin = profile?.rol === "admin";
+  const { canViewFinancial, can, isReadOnly } = usePermissions();
+  const isAdmin = can("manage", "tours") || can("create", "tours");
+  const toursReadOnly = isReadOnly("tours");
   const canVerFinanzasEnReportes = canViewFinancial;
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -99,6 +111,7 @@ export function ToursPage() {
     metodosPagoCatalog,
     selectedTourId,
     errorMessage,
+    isLoadingTours,
     hasMoreTours,
     isLoadingMoreTours,
     isSubmittingInscripcion,
@@ -132,9 +145,14 @@ export function ToursPage() {
   }, [tours, searchParams, setSearchParams, setSelectedTourId]);
 
   const [filtroCategoria, setFiltroCategoria] = useState<string>("");
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [isDeletingTour, setIsDeletingTour] = useState<boolean>(false);
+  const [isCapacityWarningOpen, setIsCapacityWarningOpen] = useState<boolean>(false);
+  const [hasAcknowledgedCapacityWarning, setHasAcknowledgedCapacityWarning] = useState<boolean>(false);
+  const [capacityWarningText, setCapacityWarningText] = useState<string>("");
   const [selectedTourToEdit, setSelectedTourToEdit] = useState<TourOcurrencia | null>(null);
   const [tourToDelete, setTourToDelete] = useState<TourOcurrencia | null>(null);
+  const [tourToToggleCancel, setTourToToggleCancel] = useState<TourOcurrencia | null>(null);
+  const [isTogglingCancel, setIsTogglingCancel] = useState<boolean>(false);
   const [tourDetail, setTourDetail] = useState<TourOcurrencia | null>(null);
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(false);
   const [isInscribirVagoModalOpen, setIsInscribirVagoModalOpen] = useState<boolean>(false);
@@ -175,20 +193,30 @@ export function ToursPage() {
       setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo));
       return;
     }
-    void (async () => {
-      const toursThatDay = await toursService.listOnLocalDate(inicio);
-      const busy = new Set<string>();
-      for (const t of toursThatDay) {
-        if (t.estado === "cancelado" || !t.transporteId) {
-          continue;
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        const toursThatDay = await toursService.listOnLocalDate(inicio);
+        if (cancelled) {
+          return;
         }
-        if (selectedTourToEdit && t.id === selectedTourToEdit.id) {
-          continue;
+        const busy = new Set<string>();
+        for (const t of toursThatDay) {
+          if (t.estado === "cancelado" || !t.transporteId) {
+            continue;
+          }
+          if (selectedTourToEdit && t.id === selectedTourToEdit.id) {
+            continue;
+          }
+          busy.add(t.transporteId);
         }
-        busy.add(t.transporteId);
-      }
-      setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo && !busy.has(u.id)));
-    })();
+        setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo && !busy.has(u.id)));
+      })();
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
   }, [fechaInicioWatch, unidadesTransporte, selectedTourToEdit]);
 
 
@@ -217,14 +245,12 @@ export function ToursPage() {
 
   const openCreateTourModal = () => {
     setSelectedTourToEdit(null);
-    setSuccessMessage(null);
     form.reset(defaultValues);
     setIsTourModalOpen(true);
   };
 
   const openDuplicateFromTour = (tour: TourOcurrencia) => {
     setSelectedTourToEdit(null);
-    setSuccessMessage(null);
     const start = addDays(new Date(), 7);
     const end = new Date(start);
     end.setHours(end.getHours() + 8);
@@ -250,7 +276,6 @@ export function ToursPage() {
 
   const openEditTourModal = (tour: TourOcurrencia) => {
     setSelectedTourToEdit(tour);
-    setSuccessMessage(null);
     form.reset({
       plantillaId: tour.plantillaId,
       nombre: tour.nombre,
@@ -282,8 +307,7 @@ export function ToursPage() {
     }
     try {
       setErrorMessage(null);
-      setSuccessMessage(null);
-      const { fechaInicio, fechaFin, ...rest } = values;
+        const { fechaInicio, fechaFin, ...rest } = values;
       const inicioDate = new Date(fechaInicio);
       const finDate = new Date(fechaFin);
       const now = new Date();
@@ -294,6 +318,7 @@ export function ToursPage() {
           type: "manual",
           message: "Debes asignar transporte para ocurrencias vigentes o futuras.",
         });
+        form.setFocus("transporteId");
         return;
       }
       const conflictIds = await findGuiaIdsWithTourConflict(inicioDate, finDate, values.guiaIds, selectedTourToEdit?.id);
@@ -303,17 +328,19 @@ export function ToursPage() {
           type: "manual",
           message: `Conflicto de horario: ${conflictNames} ya tiene otro tour asignado en esa fecha y hora.`,
         });
+        form.setFocus("guiaIds");
         return;
       }
       const unidad = unidadesTransporte.find((u) => u.id === values.transporteId);
-      if (unidad && values.cupoMaximo > unidad.capacidad) {
-        const ok = window.confirm(
+      if (unidad && values.cupoMaximo > unidad.capacidad && !hasAcknowledgedCapacityWarning) {
+        setCapacityWarningText(
           `El vehículo tiene capacidad ${unidad.capacidad} y el cupo máximo es ${values.cupoMaximo}. ¿Continuar?`,
         );
-        if (!ok) {
-          return;
-        }
+        setIsCapacityWarningOpen(true);
+        return;
       }
+      setHasAcknowledgedCapacityWarning(false);
+      setIsCapacityWarningOpen(false);
       const plantilla = plantillas.find((p) => p.id === values.plantillaId);
       const snapshot = plantillaSnapshotForTour(plantilla) as Partial<TourOcurrencia>;
 
@@ -349,7 +376,7 @@ export function ToursPage() {
       };
       if (selectedTourToEdit) {
         await toursService.update(selectedTourToEdit.id, normalizedValues);
-        setSuccessMessage("Tour actualizado exitosamente.");
+        notify.success("Tour actualizado exitosamente.");
       } else {
         await toursService.create({
           ...normalizedValues,
@@ -357,10 +384,11 @@ export function ToursPage() {
           recordatorio1dEnviado: false,
           recordatorio7dEnviado: false,
         });
-        setSuccessMessage("Tour registrado exitosamente.");
+        notify.success("Tour registrado exitosamente.");
       }
       closeTourModal();
       await reloadTours();
+      void invalidateOperationalQueries();
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     }
@@ -372,33 +400,52 @@ export function ToursPage() {
     }
 
     try {
+      setIsDeletingTour(true);
       setErrorMessage(null);
-      await softDeleteService.softDelete("tours", tourToDelete.id, {
-        usuarioId: profile?.id ?? "sistema",
-        usuarioEmail: profile?.email ?? "",
-      });
+      const deleted = tourToDelete;
       setTourToDelete(null);
-      setSuccessMessage("Tour eliminado del listado operativo.");
-      await reloadTours();
+      await softDeleteWithUndo({
+        collection: "tours",
+        docId: deleted.id,
+        context: {
+          usuarioId: profile?.id ?? "sistema",
+          usuarioEmail: profile?.email ?? "",
+        },
+        successMessage: "Tour eliminado del listado operativo.",
+        onAfterChange: async () => {
+          await reloadTours();
+          await invalidateOperationalQueries();
+        },
+      });
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
+    } finally {
+      setIsDeletingTour(false);
     }
   };
 
-  const handleCancelTour = async (tour: TourOcurrencia) => {
-    if (!isAdmin) return;
+  const handleToggleCancelTour = async () => {
+    const tour = tourToToggleCancel;
+    if (!tour || !isAdmin) return;
     try {
+      setIsTogglingCancel(true);
       setErrorMessage(null);
       if (tour.cancelado) {
         await toursService.uncancelTour(tour.id);
-        setSuccessMessage(`Tour "${tour.nombre}" reactivado. El estado se recalculará según fechas.`);
+        notify.success(`Tour "${tour.nombre}" reactivado. El estado se recalculará según fechas.`);
       } else {
         await toursService.cancelTour(tour.id);
-        setSuccessMessage(`Tour "${tour.nombre}" cancelado exitosamente.`);
+        notify.success(`Tour "${tour.nombre}" cancelado exitosamente.`);
       }
+      setTourToToggleCancel(null);
+      closeTourModal();
       await reloadTours();
+      void invalidateOperationalQueries();
     } catch (error) {
+      setTourToToggleCancel(null);
       setErrorMessage(toServiceErrorMessage(error));
+    } finally {
+      setIsTogglingCancel(false);
     }
   };
 
@@ -432,13 +479,13 @@ export function ToursPage() {
 
   const handleInscribirVago = async (
     payload: InscripcionPanelSubmitPayload,
-  ): Promise<boolean> => {
+  ): Promise<SubmitResult> => {
     try {
       let comprobantes: ComprobanteAdjunto[] = [];
       if (payload.pagoInicial?.comprobante) {
         comprobantes = await uploadComprobantesIfNeeded([payload.pagoInicial.comprobante]);
       }
-      const success = await createInscripcionConPagoInicial({
+      const result = await createInscripcionConPagoInicial({
         vago: payload.vago,
         montoTotal: payload.montoTotal,
         userId: profile?.id ?? "sistema",
@@ -452,22 +499,21 @@ export function ToursPage() {
             }
           : undefined,
       });
-      if (success) {
-        setSuccessMessage("Vago inscrito exitosamente.");
+      if (result.ok) {
+        notify.success("Vago inscrito exitosamente.");
       }
-      return success;
+      return result;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     }
   };
 
   const handleRegistrarPagoModalSubmit = async (
     payload: RegistrarPagoModalSubmitPayload,
-  ): Promise<boolean> => {
+  ): Promise<SubmitResult> => {
     try {
       const comprobantes = await uploadComprobantesIfNeeded(payload.comprobantes);
-      const success = await createPago({
+      const result = await createPago({
         inscripcionId: payload.inscripcionId,
         monto: payload.monto,
         metodoPagoId: payload.metodoPagoId,
@@ -477,22 +523,21 @@ export function ToursPage() {
         registradoPor: profile?.id ?? "sistema",
         notas: payload.notas,
       });
-      if (success) {
-        setSuccessMessage("Pago registrado exitosamente.");
+      if (result.ok) {
+        notify.success("Pago registrado exitosamente.");
       }
-      return success;
+      return result;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     }
   };
 
   const handleRegistrarDevolucionModalSubmit = async (
     payload: RegistrarDevolucionModalSubmitPayload,
-  ): Promise<boolean> => {
+  ): Promise<SubmitResult> => {
     try {
       const comprobantes = await uploadComprobantesIfNeeded(payload.comprobantes, "dev_");
-      const success = await createDevolucion({
+      const result = await createDevolucion({
         inscripcionId: payload.inscripcionId,
         monto: payload.monto,
         metodoPagoId: payload.metodoPagoId,
@@ -504,22 +549,21 @@ export function ToursPage() {
         registradoPor: profile?.id ?? "sistema",
         usuarioEmail: profile?.email,
       });
-      if (success) {
-        setSuccessMessage("Devolución registrada exitosamente.");
+      if (result.ok) {
+        notify.success("Devolución registrada exitosamente.");
       }
-      return success;
+      return result;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     }
   };
 
-  const handleEditarMontoSubmit = async (inscripcionId: string, nuevoMonto: number): Promise<boolean> => {
-    const success = await updateMontoAcordado(inscripcionId, nuevoMonto);
-    if (success) {
-      setSuccessMessage("Monto acordado actualizado.");
+  const handleEditarMontoSubmit = async (inscripcionId: string, nuevoMonto: number): Promise<SubmitResult> => {
+    const result = await updateMontoAcordado(inscripcionId, nuevoMonto);
+    if (result.ok) {
+      notify.success("Monto acordado actualizado.");
     }
-    return success;
+    return result;
   };
 
   const handleExportVagosPdf = async () => {
@@ -603,28 +647,23 @@ export function ToursPage() {
     <>
       <PageHeader
         title="Tours"
-        description="Listado, operaciones, inscripciones y pagos. Compras y detalle financiero están en los módulos Compras y Reportes."
+        description="Listado, operaciones, inscripciones y pagos. Compras y el detalle financiero están en Compras y Reportes."
       />
       {errorMessage && !isTourModalOpen ? <AlertMessage type="error" message={errorMessage} className="mb-4" /> : null}
-      {successMessage ? <AlertMessage type="success" message={successMessage} className="mb-4" /> : null}
       <div className="mb-4">
-        <label className="flex max-w-xs flex-col gap-1 text-sm">
-          <span>Filtrar por categoría</span>
-          <select
-            className="rounded-md border border-border px-3 py-2"
+        <div className="max-w-xs">
+          <Select
+            label="Filtrar por categoría"
+            options={CATEGORIA_TOUR_OPTIONS}
+            placeholderOption="Todas"
             value={filtroCategoria}
             onChange={(event) => setFiltroCategoria(event.target.value)}
-          >
-            <option value="">Todas</option>
-            {OPCIONES_CATEGORIA_TOUR.map((opcion) => (
-              <option key={opcion.clave} value={opcion.clave}>
-                {opcion.etiqueta}
-              </option>
-            ))}
-          </select>
-        </label>
+          />
+        </div>
       </div>
-      {/* ─── Listado ─── */}
+      {isLoadingTours ? (
+        <Spinner className="mb-4" label="Cargando tours..." />
+      ) : (
       <TourListPanel
         groupedTours={groupedTours}
         hasMore={hasMoreTours}
@@ -639,23 +678,24 @@ export function ToursPage() {
         onViewTour={setTourDetail}
         onLoadMore={() => void loadMoreTours()}
       />
+      )}
 
       {/* ─── Detalle del tour seleccionado ─── */}
       {selectedTourId ? (
         <div className="mt-6 space-y-4">
           {/* Barra de contexto del tour */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-5 py-3 shadow-soft">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-separator bg-card px-5 py-3 shadow-soft">
             <div className="flex items-center gap-2 min-w-0">
-              <span className="h-2 w-2 rounded-full bg-primary shrink-0" />
-              <p className="truncate text-sm font-semibold text-textDark">
+              <span className="h-2 w-2 rounded-full bg-accent shrink-0" />
+              <p className="truncate text-sm font-semibold text-content">
                 Tour seleccionado:{" "}
-                <span className="text-primary">{selectedTour?.nombre ?? selectedTourId}</span>
+                <span className="text-accent">{selectedTour?.nombre ?? selectedTourId}</span>
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-3">
               {canVerFinanzasEnReportes ? (
                 <Link
-                  className="text-sm text-primary underline-offset-2 hover:underline"
+                  className="text-sm text-accent underline-offset-2 hover:underline"
                   to={`/reportes?tour=${selectedTourId}`}
                 >
                   Ver finanzas en Reportes →
@@ -668,7 +708,7 @@ export function ToursPage() {
             <>
               <div className="flex flex-wrap justify-start gap-3">
                 <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
-                  Inscribir Vago
+                  Inscribir vago
                 </Button>
               </div>
               <LinkRegistroPanel tourId={selectedTourId} isAdmin={isAdmin} />
@@ -679,7 +719,7 @@ export function ToursPage() {
           <VagosInscritosPanel
             tourId={selectedTourId}
             inscripciones={inscripciones}
-            isReadOnly={!isAdmin}
+            isReadOnly={toursReadOnly}
             canViewFinancial={canViewFinancial}
             isExportingPdf={isExportingPdf}
             onRegistrarPago={(inscripcion) => setPagoInscripcionTarget(inscripcion)}
@@ -716,7 +756,7 @@ export function ToursPage() {
           </div>
         </div>
       ) : (
-        <p className="mt-6 rounded-lg border border-dashed border-border bg-surface px-5 py-6 text-center text-sm text-neutral">
+        <p className="mt-6 rounded-lg border border-dashed border-separator bg-surface px-5 py-6 text-center text-sm text-content-secondary">
           Seleccioná un tour de la lista para ver sus detalles, inscripciones y pagos.
         </p>
       )}
@@ -725,165 +765,66 @@ export function ToursPage() {
         isOpen={isInscribirVagoModalOpen}
         onClose={() => setIsInscribirVagoModalOpen(false)}
         cuposDisponibles={cuposDisponibles}
-        isReadOnly={!isAdmin}
+        isReadOnly={toursReadOnly}
         isSubmitting={isSubmittingInscripcion}
         onSubmit={handleInscribirVago}
         paymentMethods={metodosPagoCatalog}
       />
-      <Modal
+      <TourFormModal
         isOpen={isTourModalOpen}
+        selectedTourToEdit={selectedTourToEdit}
+        form={form}
+        plantillas={plantillas}
+        guiaOptions={guiaOptions}
+        selectedGuideIds={selectedGuideIds}
+        transporteOptions={transporteOptions}
+        capacidadAdvertencia={capacidadAdvertencia}
+        errorMessage={isTourModalOpen ? errorMessage : null}
         onClose={closeTourModal}
-        size="lg"
-        fullScreenOnMobile
-        title={selectedTourToEdit ? "Editar tour" : "Agregar tour"}
-      >
-        <form className="space-y-3" onSubmit={(event) => void onTourSubmit(event)}>
-          {errorMessage && isTourModalOpen ? (
-            <AlertMessage type="error" message={errorMessage} />
-          ) : null}
-          <div className="grid gap-3 md:grid-cols-2">
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Plantilla</span>
-              <select className="rounded-md border border-border px-3 py-2" {...form.register("plantillaId")}>
-                <option value="">Selecciona una plantilla</option>
-                {plantillas.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.nombre}
-                  </option>
-                ))}
-              </select>
-              {form.formState.errors.plantillaId?.message ? (
-                <span className="text-danger">{form.formState.errors.plantillaId.message}</span>
-              ) : null}
-            </label>
-            <Input label="Nombre del tour" {...form.register("nombre")} error={form.formState.errors.nombre?.message} />
-            <div>
-              <MultiSelectChips
-                emptyMessage="Sin guías que coincidan con la búsqueda."
-                error={form.formState.errors.guiaIds?.message}
-                label="Guías"
-                onChange={(ids) => {
-                  form.setValue("guiaIds", ids, { shouldDirty: true, shouldValidate: true });
-                  form.setValue("guiaId", ids[0] ?? "", { shouldDirty: true, shouldValidate: true });
-                }}
-                options={guiaOptions}
-                placeholder="Buscar por nombre o apellido..."
-                value={selectedGuideIds}
-              />
-              <input type="hidden" {...form.register("guiaId")} />
-            </div>
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Transporte</span>
-              <select className="rounded-md border border-border px-3 py-2" {...form.register("transporteId")}>
-                <option value="">Sin asignar</option>
-                {transporteOptions.map((item) => (
-                  <option key={item.id} value={item.id}>
-                    {item.placa} — {item.empresa} (cap. {item.capacidad})
-                  </option>
-                ))}
-              </select>
-              {capacidadAdvertencia ? <span className="text-amber-700">{capacidadAdvertencia}</span> : null}
-              {form.formState.errors.transporteId?.message ? (
-                <span className="text-danger">{form.formState.errors.transporteId.message}</span>
-              ) : null}
-            </label>
-            <label className="flex flex-col gap-1 text-sm">
-              <span>Estado</span>
-              {selectedTourToEdit ? (
-                <div className="flex flex-col gap-3 rounded-md border border-border bg-slate-50 px-3 py-2 sm:flex-row sm:items-center">
-                  <span className="flex-1 text-sm text-textDark">
-                    El estado no se edita aquí: es Programado (aún no inicia), En curso (entre inicio y fin), Realizado
-                    (ya pasó la fecha de fin) o Cancelado (marcado manualmente).{" "}
-                    {selectedTourToEdit.cancelado
-                      ? "Este tour está cancelado."
-                      : `Estado actual: ${getEstadoTour(selectedTourToEdit.estado).nombre}.`}
-                  </span>
-                  <Button
-                    type="button"
-                    variant={selectedTourToEdit.cancelado ? "ghost" : "danger"}
-                    onClick={() => void handleCancelTour(selectedTourToEdit)}
-                  >
-                    {selectedTourToEdit.cancelado ? "Revertir cancelación" : "Cancelar tour"}
-                  </Button>
-                </div>
-              ) : (
-                <p className="rounded-md border border-border bg-slate-50 px-3 py-2 text-sm text-neutral">
-                  Al guardar, el estado será Programado, En curso o Realizado según la fecha y hora actuales
-                  respecto al inicio y fin del tour. Cancelado solo si cancelás el tour después.
-                </p>
-              )}
-            </label>
-            <Input label="Punto de encuentro" {...form.register("puntoEncuentro")} error={form.formState.errors.puntoEncuentro?.message} />
-            <Input
-              label="Fecha y hora de inicio"
-              type="datetime-local"
-              {...form.register("fechaInicio")}
-              error={form.formState.errors.fechaInicio?.message}
-            />
-            <Input
-              label="Fecha y hora de fin"
-              type="datetime-local"
-              {...form.register("fechaFin")}
-              error={form.formState.errors.fechaFin?.message}
-            />
-            <Input
-              label="Cupo máximo"
-              type="number"
-              {...form.register("cupoMaximo", { valueAsNumber: true })}
-              error={form.formState.errors.cupoMaximo?.message}
-            />
-            <Input
-              label="Cupo mínimo"
-              type="number"
-              {...form.register("cupoMinimo", { valueAsNumber: true })}
-              error={form.formState.errors.cupoMinimo?.message}
-            />
-            <Input
-              label="Precio de venta"
-              type="number"
-              {...form.register("precioVenta", { valueAsNumber: true })}
-              error={form.formState.errors.precioVenta?.message}
-            />
-            <Input
-              label="Costo transporte (USD)"
-              type="number"
-              {...form.register("costoTransporte", { valueAsNumber: true })}
-              error={form.formState.errors.costoTransporte?.message}
-            />
-            <Input
-              label="Otros costos extras (USD)"
-              type="number"
-              {...form.register("costosExtras", { valueAsNumber: true })}
-              error={form.formState.errors.costosExtras?.message}
-            />
-          </div>
-          <label className="flex items-center gap-2 text-sm">
-            <input type="checkbox" {...form.register("recordatoriosAutomaticosHabilitados")} />
-            Habilitar recordatorios automáticos (7 y 1 día antes)
-          </label>
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="ghost" onClick={closeTourModal}>
-              Cancelar
-            </Button>
-            <Button disabled={form.formState.isSubmitting} type="submit">
-              {form.formState.isSubmitting ? "Guardando..." : selectedTourToEdit ? "Actualizar tour" : "Guardar tour"}
-            </Button>
-          </div>
-        </form>
-      </Modal>
-      <Modal isOpen={Boolean(tourToDelete)} onClose={() => setTourToDelete(null)} size="sm" title="Eliminar tour">
-        <p className="text-sm text-textDark">
-          Se marcará como cancelado el tour {tourToDelete?.nombre}. Sus inscripciones, pagos y compras se conservarán.
-        </p>
-        <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={() => setTourToDelete(null)}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={() => void handleDeleteTour()}>
-            Eliminar
-          </Button>
-        </div>
-      </Modal>
+        onSubmit={(event) => void onTourSubmit(event)}
+        onRequestToggleCancel={setTourToToggleCancel}
+      />
+      <ConfirmDialog
+        confirmLabel="Desactivar"
+        confirmingLabel="Desactivando..."
+        isConfirming={isDeletingTour}
+        isDestructive
+        isOpen={Boolean(tourToDelete)}
+        message={`Se marcará como inactivo el tour ${tourToDelete?.nombre ?? ""}. Sus inscripciones, pagos y compras se conservarán.`}
+        title="Desactivar tour"
+        onCancel={() => setTourToDelete(null)}
+        onConfirm={() => void handleDeleteTour()}
+      />
+
+      <ConfirmDialog
+        confirmLabel="Continuar"
+        isOpen={isCapacityWarningOpen}
+        message={capacityWarningText}
+        title="Cupo mayor que la capacidad"
+        onCancel={() => setIsCapacityWarningOpen(false)}
+        onConfirm={() => {
+          setHasAcknowledgedCapacityWarning(true);
+          setIsCapacityWarningOpen(false);
+          void onTourSubmit();
+        }}
+      />
+
+      <ConfirmDialog
+        confirmLabel={tourToToggleCancel?.cancelado ? "Revertir cancelación" : "Cancelar tour"}
+        confirmingLabel="Guardando..."
+        isConfirming={isTogglingCancel}
+        isDestructive={!tourToToggleCancel?.cancelado}
+        isOpen={Boolean(tourToToggleCancel)}
+        message={
+          tourToToggleCancel?.cancelado
+            ? `El tour "${tourToToggleCancel.nombre}" volverá a estar activo y su estado se recalculará según las fechas.`
+            : `El tour "${tourToToggleCancel?.nombre ?? ""}" quedará cancelado. Las inscripciones y pagos se conservan.`
+        }
+        onCancel={() => setTourToToggleCancel(null)}
+        onConfirm={() => void handleToggleCancelTour()}
+        cancelLabel="Volver"
+        title={tourToToggleCancel?.cancelado ? "Revertir cancelación" : "Cancelar tour"}
+      />
       <RegistrarPagoModal
         inscripcion={pagoInscripcionTarget}
         isOpen={Boolean(pagoInscripcionTarget)}
@@ -911,43 +852,43 @@ export function ToursPage() {
       />
       <Modal isOpen={Boolean(tourDetail)} onClose={() => setTourDetail(null)} size="md" title="Detalles del tour">
         {tourDetail ? (
-          <div className="grid gap-y-4 gap-x-6 sm:grid-cols-2 text-sm text-textDark max-h-[70vh] overflow-y-auto pr-2">
+          <div className="grid gap-y-4 gap-x-6 sm:grid-cols-2 text-sm text-content max-h-[70vh] overflow-y-auto pr-2">
             <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Nombre</p>
+              <p className="font-semibold text-content-secondary">Nombre</p>
               <p>{tourDetail.nombre}</p>
             </div>
             <div>
-              <p className="font-semibold text-neutral">Estado</p>
+              <p className="font-semibold text-content-secondary">Estado</p>
               <p>{getEstadoTour(tourDetail.estado).nombre}</p>
             </div>
             {canViewFinancial ? (
               <div>
-                <p className="font-semibold text-neutral">Precio de venta</p>
+                <p className="font-semibold text-content-secondary">Precio de venta</p>
                 <p>${tourDetail.precioVenta.toFixed(2)}</p>
               </div>
             ) : null}
             <div>
-              <p className="font-semibold text-neutral">Fecha de inicio</p>
+              <p className="font-semibold text-content-secondary">Fecha de inicio</p>
               <p>{new Date(tourDetail.fechaInicio).toLocaleString("es-SV")}</p>
             </div>
             <div>
-              <p className="font-semibold text-neutral">Fecha de fin</p>
+              <p className="font-semibold text-content-secondary">Fecha de fin</p>
               <p>{new Date(tourDetail.fechaFin).toLocaleString("es-SV")}</p>
             </div>
             <div>
-              <p className="font-semibold text-neutral">Cupo Mín / Máx</p>
+              <p className="font-semibold text-content-secondary">Cupo Mín / Máx</p>
               <p>{tourDetail.cupoMinimo} / {tourDetail.cupoMaximo}</p>
             </div>
             <div>
-              <p className="font-semibold text-neutral">Punto de encuentro</p>
+              <p className="font-semibold text-content-secondary">Punto de encuentro</p>
               <p>{tourDetail.puntoEncuentro || "—"}</p>
             </div>
             <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Plantilla Base</p>
+              <p className="font-semibold text-content-secondary">Plantilla Base</p>
               <p>{plantillas.find(p => p.id === tourDetail.plantillaId)?.nombre || tourDetail.plantillaId}</p>
             </div>
             <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Guías Asignados</p>
+              <p className="font-semibold text-content-secondary">Guías Asignados</p>
               <p>
                 {tourDetail.guiaIds && tourDetail.guiaIds.length > 0 
                   ? tourDetail.guiaIds.map(gid => guias.find(g => g.id === gid)?.nombre || gid).join(", ")
@@ -955,23 +896,23 @@ export function ToursPage() {
               </p>
             </div>
             <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Transporte Asignado</p>
+              <p className="font-semibold text-content-secondary">Transporte Asignado</p>
               <p>{tourDetail.transporteId ? (unidadesTransporte.find(u => u.id === tourDetail.transporteId)?.placa || tourDetail.transporteId) : "—"}</p>
             </div>
             {canViewFinancial ? (
               <>
                 <div>
-                  <p className="font-semibold text-neutral">Costo Transporte</p>
+                  <p className="font-semibold text-content-secondary">Costo Transporte</p>
                   <p>${tourDetail.costoTransporte?.toFixed(2) || "0.00"}</p>
                 </div>
                 <div>
-                  <p className="font-semibold text-neutral">Costos Extras</p>
+                  <p className="font-semibold text-content-secondary">Costos Extras</p>
                   <p>${tourDetail.costosExtras?.toFixed(2) || "0.00"}</p>
                 </div>
               </>
             ) : null}
             <div className="sm:col-span-2">
-              <p className="font-semibold text-neutral">Recordatorios Automáticos</p>
+              <p className="font-semibold text-content-secondary">Recordatorios Automáticos</p>
               <p>{tourDetail.recordatoriosAutomaticosHabilitados !== false ? "Habilitados" : "Deshabilitados"}</p>
             </div>
           </div>

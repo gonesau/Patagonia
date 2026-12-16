@@ -1,5 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { AlertMessage } from "@/components/ui/AlertMessage";
+import { Select } from "@/components/ui/Select";
+import { useAuth } from "@/hooks/useAuth";
 import { CatalogCrudSection } from "./components/CatalogCrudSection";
 import { TerrenosCrudSection } from "./components/TerrenosCrudSection";
 import { UsersAdminSection } from "./components/UsersAdminSection";
@@ -25,7 +28,7 @@ interface AdminTab {
 const ADMIN_TAB_STORAGE_KEY = "administracion.activeTab";
 
 const tabs: AdminTab[] = [
-  { id: "usuarios", label: "Usuarios y roles" },
+  { id: "usuarios", label: "Usuarios" },
   { id: "auditoria", label: "Auditoría" },
   { id: "categoriasCompra", label: "Categorías de compra" },
   { id: "tiposVehiculo", label: "Tipos de vehículo" },
@@ -38,6 +41,7 @@ const tabs: AdminTab[] = [
 
 export function AdministracionPage() {
   const adminState = useAdministracion();
+  const { profile } = useAuth();
   const [activeTab, setActiveTab] = useState<AdminTabId>(() => {
     if (typeof window === "undefined") {
       return "usuarios";
@@ -56,6 +60,8 @@ export function AdministracionPage() {
         <UsersAdminSection
           users={adminState.users}
           guias={adminState.guias}
+          roleOptions={adminState.roles.map((role) => ({ value: role.id, label: role.nombre }))}
+          currentUserId={profile?.id}
           isSubmitting={adminState.isSubmitting}
           onCreate={adminState.createUser}
           onUpdateRole={adminState.updateUserRole}
@@ -151,7 +157,7 @@ export function AdministracionPage() {
         onSeedDefaults={adminState.terrenos.seedDefaults}
       />
     );
-  }, [activeTab, adminState]);
+  }, [activeTab, adminState, profile?.id]);
 
   return (
     <>
@@ -159,27 +165,21 @@ export function AdministracionPage() {
         title="Administración"
         description="Administra usuarios, roles y catálogos operativos del sistema."
       />
-      {adminState.errorMessage ? <p className="mb-4 rounded-md bg-danger/10 p-3 text-sm text-danger">{adminState.errorMessage}</p> : null}
-      <div className="mb-4 rounded-md border border-border bg-white p-3">
+      {adminState.errorMessage ? <AlertMessage className="mb-4" message={adminState.errorMessage} type="error" /> : null}
+      <div className="mb-4 rounded-md border border-separator bg-card p-3">
         <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,320px)] sm:items-end">
           <div className="min-w-0">
-            <p className="text-xs uppercase tracking-wide text-neutral">Sección actual</p>
-            <p className="truncate font-medium text-textDark">{tabs.find((tab) => tab.id === activeTab)?.label}</p>
+            <p className="text-xs uppercase tracking-wide text-content-secondary">Sección actual</p>
+            <p className="truncate font-medium text-content">{tabs.find((tab) => tab.id === activeTab)?.label}</p>
           </div>
-          <label className="flex min-w-0 flex-col gap-1 text-sm text-textDark">
-            <span>Cambiar sección</span>
-            <select
-              className="w-full rounded-md border border-border bg-white px-3 py-2"
+          <div className="min-w-0">
+            <Select
+              label="Cambiar sección"
+              options={tabs.map((tab) => ({ value: tab.id, label: tab.label }))}
               value={activeTab}
               onChange={(event) => setActiveTab(event.target.value as AdminTabId)}
-            >
-              {tabs.map((tab) => (
-                <option key={tab.id} value={tab.id}>
-                  {tab.label}
-                </option>
-              ))}
-            </select>
-          </label>
+            />
+          </div>
         </div>
       </div>
       <div className="min-w-0">

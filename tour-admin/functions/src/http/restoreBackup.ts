@@ -24,7 +24,7 @@ function toRestoreError(error: unknown): HttpsError {
 }
 
 export const restoreBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, async (request) => {
-  assertAdmin(request);
+  await assertAdmin(request);
 
   const { backupId, confirm } = request.data as { backupId?: string; confirm?: string };
   if (!backupId) {

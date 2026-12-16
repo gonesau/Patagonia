@@ -52,6 +52,8 @@ export interface TourOcurrencia extends SoftDeleteFields {
   transporteId?: string;
   cupoMaximo: number;
   cupoMinimo: number;
+  /** Mantenido por la Cloud Function `onInscripcionEscrita`; ausente en tours anteriores a ella. */
+  inscritosActivos?: number;
   precioVenta: number;
   puntoEncuentro: string;
   coordenadasEncuentro?: { lat: number; lng: number };

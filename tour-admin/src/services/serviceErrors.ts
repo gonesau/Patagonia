@@ -16,10 +16,10 @@ export function toServiceErrorMessage(error: unknown): string {
   }
   if (error instanceof FirebaseError) {
     if (error.code === "permission-denied" || error.code === "functions/permission-denied") {
-      return "No tienes permisos para realizar esta acción. Verifica tu rol de acceso.";
+      return "No tenés permisos para realizar esta acción. Verificá tu rol de acceso.";
     }
     if (error.code === "unauthenticated" || error.code === "functions/unauthenticated") {
-      return "Tu sesión no es válida. Inicia sesión nuevamente.";
+      return "Tu sesión no es válida. Iniciá sesión de nuevo.";
     }
     if (
       error.code === "functions/failed-precondition" ||
@@ -31,7 +31,7 @@ export function toServiceErrorMessage(error: unknown): string {
     }
   }
   if (error instanceof Error) {
-    return "No fue posible completar la operación. Intenta nuevamente.";
+    return "No fue posible completar la operación. Intentá de nuevo.";
   }
   return "Se produjo un error inesperado.";
 }

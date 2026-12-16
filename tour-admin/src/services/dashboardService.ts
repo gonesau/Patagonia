@@ -1,5 +1,5 @@
 import { FirebaseError } from "firebase/app";
-import { collection, getCountFromServer, getDocs, orderBy, query, where } from "firebase/firestore";
+import { collection, getCountFromServer, getDocs, orderBy, query, Timestamp, where } from "firebase/firestore";
 import { db } from "./firebase";
 import { toursService } from "./toursService";
 import { pagosService } from "./pagosService";
@@ -8,6 +8,8 @@ import { calcularNetoCaja, redondearMonto } from "@/domain/ledgerInscripcion";
 import { guiasService } from "./guiasService";
 import { guiaDocumentosService } from "./guiaDocumentosService";
 import { inscripcionesService } from "./inscripcionesService";
+import { resolveInscritosActivos } from "@/utils/inscritosActivos";
+import { getDefaultRoleById } from "@/domain/roles";
 import type { UserRole } from "@/types/usuario.types";
 import type { Pago } from "@/types/pago.types";
 import type { Devolucion } from "@/types/devolucion.types";
@@ -167,40 +169,42 @@ async function getActiveVagosCountSafe(): Promise<{ count: number | null; restri
 }
 
 async function collectDocumentAlerts(guiaIds: string[]): Promise<DashboardAlert[]> {
-  const alerts: DashboardAlert[] = [];
   const now = new Date();
   const limitDate = addDays(now, 30);
-  for (const guiaId of guiaIds) {
-    let documentos;
-    try {
-      documentos = await guiaDocumentosService.list(guiaId);
-    } catch {
-      continue;
-    }
-    for (const docItem of documentos) {
-      const vence = docItem.venceEn ? new Date(docItem.venceEn) : null;
-      if (!vence || Number.isNaN(vence.getTime())) {
-        continue;
+  const perGuia = await Promise.all(
+    guiaIds.map(async (guiaId) => {
+      try {
+        const documentos = await guiaDocumentosService.list(guiaId);
+        const alerts: DashboardAlert[] = [];
+        for (const docItem of documentos) {
+          const vence = docItem.venceEn ? new Date(docItem.venceEn) : null;
+          if (!vence || Number.isNaN(vence.getTime())) {
+            continue;
+          }
+          const id = `guia-doc-${guiaId}-${docItem.id}`;
+          if (vence < now) {
+            alerts.push({
+              id,
+              nivel: "critico",
+              titulo: "Documento de guía vencido",
+              detalle: `Guía ${guiaId}: ${docItem.nombre} venció el ${vence.toLocaleDateString("es-SV")}.`,
+            });
+          } else if (vence <= limitDate) {
+            alerts.push({
+              id,
+              nivel: "preventivo",
+              titulo: "Documento de guía por vencer",
+              detalle: `Guía ${guiaId}: ${docItem.nombre} vence el ${vence.toLocaleDateString("es-SV")}.`,
+            });
+          }
+        }
+        return alerts;
+      } catch {
+        return [] as DashboardAlert[];
       }
-      const id = `guia-doc-${guiaId}-${docItem.id}`;
-      if (vence < now) {
-        alerts.push({
-          id,
-          nivel: "critico",
-          titulo: "Documento de guía vencido",
-          detalle: `Guía ${guiaId}: ${docItem.nombre} venció el ${vence.toLocaleDateString("es-SV")}.`,
-        });
-      } else if (vence <= limitDate) {
-        alerts.push({
-          id,
-          nivel: "preventivo",
-          titulo: "Documento de guía por vencer",
-          detalle: `Guía ${guiaId}: ${docItem.nombre} vence el ${vence.toLocaleDateString("es-SV")}.`,
-        });
-      }
-    }
-  }
-  return alerts;
+    }),
+  );
+  return perGuia.flat();
 }
 
 // ─── Chart data builders ──────────────────────────────────────────────────────
@@ -284,33 +288,34 @@ export async function getDashboardMetrics(
   const monthEnd = endOfMonth(now);
   const { start: periodStart, end: periodEnd, months: periodMonths } = periodToDateRange(period);
 
-  const guiaFilter = auth?.rol === "guia" ? auth.guiaId : undefined;
-  const isAdmin = auth?.rol === "admin";
+  const roleDefinition = auth?.rol ? getDefaultRoleById(auth.rol) : null;
+  const guiaFilter = roleDefinition?.restringeToursAsignados ? auth?.guiaId : undefined;
+  const isAdmin = Boolean(roleDefinition?.verFinanzas && !roleDefinition.restringeToursAsignados);
+  const listOptions = { guiaId: guiaFilter, viewerRole: auth?.rol };
+  const yearEndExclusive = new Date(now.getFullYear() + 1, 0, 1);
+  const upcomingEndExclusive = addDays(plus30Days, 1);
 
   // ── Carga paralela base ───────────────────────────────────────────────────
-  const [vagosCountResult, tours] = await Promise.all([
-    getActiveVagosCountSafe(),
-    toursService.list(guiaFilter, auth?.rol),
-  ]);
-
-  // Filtrar tours al período seleccionado para las métricas de gráficos
-  const toursInPeriod = tours.filter((t) => {
-    const d = new Date(t.fechaInicio);
-    return d >= periodStart && d <= periodEnd;
-  });
-
-  const tourIdsInPeriod = toursInPeriod.map((t) => t.id);
-
-  // ── Pagos ─────────────────────────────────────────────────────────────────
-  // La información financiera (pagos) está reservada para administradores.
   const emptyPagos: Pago[] = [];
   const emptyDevoluciones: Devolucion[] = [];
-  const [pagosDelPeriodo, devolucionesDelPeriodo] = isAdmin
-    ? await Promise.all([
-        pagosService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyPagos),
-        devolucionesService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyDevoluciones),
-      ])
-    : [emptyPagos, emptyDevoluciones];
+  const [vagosCountResult, toursInPeriod, upcomingToursRaw, yearTours, guias, pagosDelPeriodo, devolucionesDelPeriodo] =
+    await Promise.all([
+      getActiveVagosCountSafe(),
+      toursService.listBetween(periodStart, addDays(periodEnd, 1), listOptions),
+      toursService.listBetween(now, upcomingEndExclusive, listOptions),
+      toursService.listBetween(startYear, yearEndExclusive, listOptions),
+      isAdmin || (roleDefinition?.restringeToursAsignados && auth.guiaId)
+        ? guiasService.list()
+        : Promise.resolve([]),
+      isAdmin
+        ? pagosService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyPagos)
+        : Promise.resolve(emptyPagos),
+      isAdmin
+        ? devolucionesService.listBetweenFechas(periodStart, periodEnd).catch(() => emptyDevoluciones)
+        : Promise.resolve(emptyDevoluciones),
+    ]);
+
+  const tourIdsInPeriod = toursInPeriod.map((t) => t.id);
 
   const ingresosMes = isAdmin
     ? calcularNetoCaja(
@@ -331,20 +336,18 @@ export async function getDashboardMetrics(
 
   // ── Alertas documentos ────────────────────────────────────────────────────
   const alertsDocs = await (async (): Promise<DashboardAlert[]> => {
-    if (auth?.rol === "guia" && auth.guiaId) return collectDocumentAlerts([auth.guiaId]);
+    if (roleDefinition?.restringeToursAsignados && auth.guiaId) {
+      return collectDocumentAlerts([auth.guiaId]);
+    }
     if (isAdmin) {
-      const guias = await guiasService.list();
       return collectDocumentAlerts(guias.map((g) => g.id));
     }
     return [];
   })();
 
   // ── Próximos tours ────────────────────────────────────────────────────────
-  const upcomingTours = tours
-    .filter((tour) => {
-      const date = new Date(tour.fechaInicio);
-      return date >= now && date <= plus30Days && tour.estado !== "cancelado";
-    })
+  const upcomingTours = upcomingToursRaw
+    .filter((tour) => tour.estado !== "cancelado")
     .sort((a, b) => new Date(a.fechaInicio).getTime() - new Date(b.fechaInicio).getTime());
 
   const upcomingRows: DashboardUpcomingTourRow[] = await Promise.all(
@@ -354,14 +357,11 @@ export async function getDashboardMetrics(
       fechaInicio: new Date(tour.fechaInicio),
       estado: tour.estado,
       cupoMaximo: tour.cupoMaximo,
-      inscritosActivos: await inscripcionesService.countActivas(tour.id),
+      inscritosActivos: await resolveInscritosActivos(tour),
     })),
   );
 
-  const toursAnioRealizados = tours.filter((tour) => {
-    const date = new Date(tour.fechaInicio);
-    return date >= startYear && tour.estado === "realizado";
-  }).length;
+  const toursAnioRealizados = yearTours.filter((tour) => tour.estado === "realizado").length;
 
   const alerts = [...alertsDocs].sort((a, b) => {
     if (a.nivel === b.nivel) return 0;
@@ -373,7 +373,7 @@ export async function getDashboardMetrics(
   const upcomingForOcupacion = upcomingTours.slice(0, 20);
   const ocupacionTours: OcupacionItem[] = await Promise.all(
     upcomingForOcupacion.map(async (t) => {
-      const count = await inscripcionesService.countActivas(t.id);
+      const count = await resolveInscritosActivos(t);
       const pct = t.cupoMaximo > 0 ? Math.round((count / t.cupoMaximo) * 100) : 0;
       return { nombre: t.nombre.length > 22 ? t.nombre.slice(0, 22) + "…" : t.nombre, porcentaje: pct };
     }),
@@ -448,7 +448,13 @@ export async function getDashboardMetrics(
   if (isAdmin) {
     try {
       const vagosSnap = await getDocs(
-        query(collection(db, "vagos"), where("activo", "==", true), orderBy("creadoEn", "desc")),
+        query(
+          collection(db, "vagos"),
+          where("activo", "==", true),
+          where("creadoEn", ">=", Timestamp.fromDate(periodStart)),
+          where("creadoEn", "<=", Timestamp.fromDate(periodEnd)),
+          orderBy("creadoEn", "desc"),
+        ),
       );
       const vagosData = vagosSnap.docs.map((d) => {
         const raw = d.data() as Record<string, unknown>;
@@ -468,7 +474,6 @@ export async function getDashboardMetrics(
   let toursPorGuia: GuiaCargaItem[] | null = null;
   if (isAdmin) {
     try {
-      const guias = await guiasService.list();
       const guiaMap = new Map(guias.map((g) => [g.id, `${g.nombre} ${g.apellido}`]));
       const cargaMap: Record<string, number> = {};
       for (const t of toursInPeriod) {
@@ -478,7 +483,7 @@ export async function getDashboardMetrics(
         }
       }
       toursPorGuia = Object.entries(cargaMap)
-        .map(([id, tours]) => ({ nombre: guiaMap.get(id) ?? id.slice(0, 8), tours }))
+        .map(([id, toursCount]) => ({ nombre: guiaMap.get(id) ?? id.slice(0, 8), tours: toursCount }))
         .sort((a, b) => b.tours - a.tours)
         .slice(0, 10);
     } catch {

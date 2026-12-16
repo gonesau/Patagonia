@@ -67,6 +67,18 @@ export const comprasService = {
     const snapshot = await getDocs(query(comprasCollection, orderBy("fecha", "desc")));
     return snapshot.docs.map((item) => mapCompra(item.data(), item.id));
   },
+  async listPage(options: PaginationParams = {}): Promise<PaginatedResult<Compra>> {
+    const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
+    const constraints: QueryConstraint[] = [orderBy("fecha", "desc"), limit(pageSize)];
+    if (options.cursor) {
+      constraints.splice(1, 0, startAfter(options.cursor));
+    }
+    const snapshot = await getDocs(query(comprasCollection, ...constraints));
+    return {
+      items: snapshot.docs.map((item) => mapCompra(item.data(), item.id)),
+      nextCursor: snapshot.docs.length === pageSize ? snapshot.docs[snapshot.docs.length - 1] : undefined,
+    };
+  },
   async create(data: Omit<Compra, "id" | "creadoEn" | "actualizadoEn">): Promise<void> {
     await addDoc(comprasCollection, {
       ...data,

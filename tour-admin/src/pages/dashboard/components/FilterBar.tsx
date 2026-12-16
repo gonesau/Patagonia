@@ -14,16 +14,16 @@ const OPTIONS: { value: PeriodFilter; label: string }[] = [
 
 export function FilterBar({ value, onChange }: FilterBarProps) {
   return (
-    <div className="grid w-full grid-cols-2 gap-1 rounded-lg border border-border bg-white p-1 sm:flex sm:w-fit sm:items-center">
+    <div className="grid w-full grid-cols-2 gap-1 rounded-lg border border-separator bg-card p-1 sm:flex sm:w-fit sm:items-center">
       {OPTIONS.map((opt) => (
         <button
           key={opt.value}
           type="button"
           onClick={() => onChange(opt.value)}
-          className={`rounded-md px-3 py-1.5 text-xs font-medium transition-all ${
+          className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-medium transition-all lg:min-h-9 ${
             value === opt.value
-              ? "bg-primary text-white shadow-sm"
-              : "text-neutral hover:bg-surface hover:text-textDark"
+              ? "bg-brand text-on-accent shadow-sm"
+              : "text-content-secondary hover:bg-surface hover:text-content"
           }`}
         >
           {opt.label}

@@ -2,6 +2,7 @@ import {
   addDoc,
   collection,
   deleteField,
+  getDoc,
   getDocs,
   limit,
   orderBy,
@@ -31,6 +32,14 @@ function isVisibleTransporte(item: Transporte): boolean {
 }
 
 export const transporteService = {
+  async getById(transporteId: string): Promise<Transporte | null> {
+    const snapshot = await getDoc(doc(db, "transporte", transporteId));
+    if (!snapshot.exists()) {
+      return null;
+    }
+    const transporte = { id: snapshot.id, ...snapshot.data() } as Transporte;
+    return isVisibleTransporte(transporte) ? transporte : null;
+  },
   async list(): Promise<Transporte[]> {
     const listQuery = query(transporteCollection, orderBy("empresa", "asc"));
     const snapshot = await getDocs(listQuery);

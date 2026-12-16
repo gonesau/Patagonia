@@ -116,6 +116,35 @@ export const toursService = {
       .filter(isVisibleTour);
   },
 
+  /** Tours cuyo inicio cae dentro de [start, end). Pensado para vistas acotadas como el calendario. */
+  async listBetween(
+    start: Date,
+    end: Date,
+    options: { guiaId?: string; viewerRole?: UserRole } = {},
+  ): Promise<TourOcurrencia[]> {
+    if (options.guiaId) {
+      const page = await this.listPage({ guiaId: options.guiaId, pageSize: 300, viewerRole: options.viewerRole });
+      return page.items.filter((tour) => {
+        const inicio = new Date(tour.fechaInicio);
+        return inicio >= start && inicio < end;
+      });
+    }
+    const snapshot = await getDocs(
+      query(
+        toursCollection,
+        where("fechaInicio", ">=", Timestamp.fromDate(start)),
+        where("fechaInicio", "<", Timestamp.fromDate(end)),
+        orderBy("fechaInicio", "asc"),
+      ),
+    );
+    return applyViewerPrivacy(
+      snapshot.docs
+        .map((item) => normalizeTour(item.data() as Record<string, unknown>, item.id))
+        .filter(isVisibleTour),
+      options.viewerRole,
+    );
+  },
+
   async list(guiaId?: string, viewerRole?: UserRole): Promise<TourOcurrencia[]> {
     if (guiaId) {
       const page = await this.listPage({ guiaId, pageSize: 500, viewerRole });

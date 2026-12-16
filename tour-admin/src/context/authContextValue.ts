@@ -1,6 +1,7 @@
 import { createContext, useContext } from "react";
 import type { User } from "firebase/auth";
 import type { AuthStatus } from "@/auth/authSession";
+import type { Role } from "@/domain/roles";
 import type { UserRole, UsuarioSistema } from "@/types/usuario.types";
 
 export interface AuthContextValue {
@@ -8,7 +9,9 @@ export interface AuthContextValue {
   firebaseUser: User | null;
   profile: UsuarioSistema | null;
   role: UserRole | null;
+  roleDefinition: Role | null;
   isLoading: boolean;
+  isSigningIn: boolean;
   errorMessage: string | null;
   isEmbeddedBrowser: boolean;
   signInWithGoogle: () => Promise<void>;

@@ -14,9 +14,11 @@ export function PasoConfirmar({ previewNombre, hasMissingFields, isSubmitting, o
   return (
     <div className="space-y-4">
       <div className="flex items-start gap-3 rounded-lg border border-separator bg-card-muted p-4">
-        <UserCheck aria-hidden="true" className="mt-0.5 shrink-0 text-accent" size={22} />
+        <UserCheck aria-hidden="true" className="mt-0.5 shrink-0 text-accent" size={20} />
         <div className="space-y-1">
-          <h2 className="font-heading text-lg text-content">¿Sos {previewNombre}?</h2>
+          <h2 className="font-heading text-lg text-content outline-none" data-registro-step-heading tabIndex={-1}>
+            ¿Sos {previewNombre}?
+          </h2>
           <p className="text-sm text-content-secondary">
             {hasMissingFields
               ? "Encontramos un perfil con ese dato. Si sos vos, solo te pediremos lo que nos falta."

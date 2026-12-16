@@ -8,8 +8,8 @@ import {
   type Auth,
 } from "firebase/auth";
 import { initializeFirestore } from "firebase/firestore";
-import { getFunctions } from "firebase/functions";
-import { getStorage } from "firebase/storage";
+import { getFunctions, type Functions } from "firebase/functions";
+import { getStorage, type FirebaseStorage } from "firebase/storage";
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -24,12 +24,28 @@ const app = initializeApp(firebaseConfig);
 
 export const auth = getAuth(app);
 export const db = initializeFirestore(app, { ignoreUndefinedProperties: true });
-export const storage = getStorage(app);
-const functionsRegion = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION;
-export const functions = functionsRegion
-  ? getFunctions(app, functionsRegion)
-  : getFunctions(app);
 export const googleProvider = new GoogleAuthProvider();
+
+const functionsRegion = import.meta.env.VITE_FIREBASE_FUNCTIONS_REGION;
+
+let storageInstance: FirebaseStorage | null = null;
+let functionsInstance: Functions | null = null;
+
+/** Storage is initialized on first upload/download, not at app boot. */
+export function getFirebaseStorage(): FirebaseStorage {
+  if (!storageInstance) {
+    storageInstance = getStorage(app);
+  }
+  return storageInstance;
+}
+
+/** Cloud Functions client is initialized on first callable invocation. */
+export function getFirebaseFunctions(): Functions {
+  if (!functionsInstance) {
+    functionsInstance = functionsRegion ? getFunctions(app, functionsRegion) : getFunctions(app);
+  }
+  return functionsInstance;
+}
 
 type AuthPersistenceStrategy = "session" | "memory" | "default";
 

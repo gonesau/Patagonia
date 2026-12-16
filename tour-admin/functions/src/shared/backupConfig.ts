@@ -28,13 +28,9 @@ export async function getFirestoreAdmin(): Promise<FirestoreAdmin> {
   return firestoreAdminPromise;
 }
 
-export function assertAdmin(request: CallableRequest): void {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-  }
-  if (request.auth.token.rol !== "admin") {
-    throw new HttpsError("permission-denied", "Solo un administrador puede gestionar copias de seguridad.");
-  }
+export async function assertAdmin(request: CallableRequest): Promise<void> {
+  const { assertCallablePermission } = await import("./authorization.js");
+  await assertCallablePermission(request, "backup", "create");
 }
 
 export function getProjectId(): string {

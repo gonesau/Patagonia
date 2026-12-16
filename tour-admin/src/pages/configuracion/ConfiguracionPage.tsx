@@ -1,12 +1,17 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
+import { invalidateConfiguracionQueries } from "@/hooks/queries/invalidateEntityQueries";
+import { useConfiguracionQuery } from "@/hooks/queries/useConfiguracionQuery";
 import { configuracionService } from "@/services/configuracionService";
+import { notify } from "@/services/notify";
 import { registerAuditLog } from "@/services/auditoriaService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import type { ConfiguracionGlobal } from "@/types/config.types";
 import { BackupSection } from "./components/BackupSection";
 
@@ -19,42 +24,38 @@ const emptyPlantillas = {
 
 export function ConfiguracionPage() {
   const { profile } = useAuth();
-  const isAdmin = profile?.rol === "admin";
-  const [config, setConfig] = useState<ConfiguracionGlobal | null>(null);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const { can } = usePermissions();
+  const isAdmin = can("update", "configuracion") || can("manage", "configuracion");
+  const configuracionQuery = useConfiguracionQuery();
+  const [draftConfig, setDraftConfig] = useState<ConfiguracionGlobal | null>(null);
+  const [actionErrorMessage, setActionErrorMessage] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState<boolean>(false);
-
-  useEffect(() => {
-    const load = async () => {
-      try {
-        setErrorMessage(null);
-        setConfig(await configuracionService.get());
-      } catch (error) {
-        setErrorMessage(toServiceErrorMessage(error));
-      } finally {
-        setIsLoading(false);
-      }
-    };
-    void load();
-  }, []);
+  const config = draftConfig ?? configuracionQuery.data ?? null;
+  const errorMessage =
+    actionErrorMessage ??
+    (configuracionQuery.error ? toServiceErrorMessage(configuracionQuery.error) : null);
+  const isLoading = configuracionQuery.isLoading && !config;
 
   const plantillas = config?.plantillasEmail ?? emptyPlantillas;
 
   const handleChange = (field: keyof Omit<ConfiguracionGlobal, "id" | "plantillasEmail">, value: string) => {
-    setConfig((prev) => (prev ? { ...prev, [field]: value } : prev));
+    setDraftConfig((prev) => {
+      const base = prev ?? configuracionQuery.data;
+      return base ? { ...base, [field]: value } : prev;
+    });
   };
 
   const handlePlantillaChange = (field: keyof typeof emptyPlantillas, value: string) => {
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            plantillasEmail: { ...emptyPlantillas, ...prev.plantillasEmail, [field]: value },
-          }
-        : prev,
-    );
+    setDraftConfig((prev) => {
+      const base = prev ?? configuracionQuery.data;
+      if (!base) {
+        return prev;
+      }
+      return {
+        ...base,
+        plantillasEmail: { ...emptyPlantillas, ...base.plantillasEmail, [field]: value },
+      };
+    });
   };
 
   const handleSubmit = async (event: FormEvent) => {
@@ -63,8 +64,7 @@ export function ConfiguracionPage() {
       return;
     }
     setIsSaving(true);
-    setErrorMessage(null);
-    setSuccessMessage(null);
+    setActionErrorMessage(null);
     try {
       await configuracionService.save({
         nombreEmpresa: config.nombreEmpresa,
@@ -85,9 +85,10 @@ export function ConfiguracionPage() {
         entidad: "configuracion",
         entidadId: "global",
       });
-      setSuccessMessage("Configuración guardada correctamente.");
+      await invalidateConfiguracionQueries();
+      notify.success("Configuración guardada correctamente.");
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
+      setActionErrorMessage(toServiceErrorMessage(error));
     } finally {
       setIsSaving(false);
     }
@@ -99,17 +100,16 @@ export function ConfiguracionPage() {
         title="Configuración del sistema"
         description="Datos de la empresa, logo, integración con Drive y plantillas HTML opcionales para correos (las funciones usan valores por defecto si deja vacío)."
       />
-      {errorMessage ? <p className="mb-3 text-sm text-danger">{errorMessage}</p> : null}
-      {successMessage ? <p className="mb-3 text-sm text-primary">{successMessage}</p> : null}
+      {errorMessage ? <p className="mb-3 text-sm text-signal-danger">{errorMessage}</p> : null}
       {!isAdmin ? (
-        <p className="mb-3 text-sm text-neutral">Solo administradores pueden modificar esta configuración.</p>
+        <p className="mb-3 text-sm text-content-secondary">Solo administradores pueden modificar esta configuración.</p>
       ) : null}
       {isLoading || !config ? (
-        <p className="text-sm text-neutral">Cargando…</p>
+        <p className="text-sm text-content-secondary">Cargando…</p>
       ) : (
         <form onSubmit={(e) => void handleSubmit(e)}>
           <Card>
-            <h2 className="mb-4 font-heading text-lg text-textDark">General</h2>
+            <h2 className="mb-4 font-heading text-lg text-content">General</h2>
             <div className="grid gap-4 md:grid-cols-2">
               <Input
                 label="Nombre empresa"
@@ -147,48 +147,45 @@ export function ConfiguracionPage() {
 
           <div className="mt-4">
             <Card>
-              <h2 className="mb-4 font-heading text-lg text-textDark">Plantillas de correo (HTML)</h2>
-              <p className="mb-4 text-sm text-neutral">
+              <h2 className="mb-4 font-heading text-lg text-content">Plantillas de correo (HTML)</h2>
+              <p className="mb-4 text-sm text-content-secondary">
                 Fragmentos opcionales que Cloud Functions pueden combinar con datos del tour. Deje vacío para usar el
                 contenido predeterminado del servidor.
               </p>
               <div className="grid gap-4">
-                <label className="flex flex-col gap-1 text-sm">
-                  <span>Confirmación de inscripción</span>
-                  <textarea
-                    className="min-h-[100px] rounded-md border border-border px-3 py-2 font-mono text-xs"
-                    value={plantillas.confirmacionCuerpoHtml ?? ""}
-                    onChange={(e) => handlePlantillaChange("confirmacionCuerpoHtml", e.target.value)}
-                    disabled={!isAdmin}
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span>Recordatorio 7 días</span>
-                  <textarea
-                    className="min-h-[100px] rounded-md border border-border px-3 py-2 font-mono text-xs"
-                    value={plantillas.recordatorio7dCuerpoHtml ?? ""}
-                    onChange={(e) => handlePlantillaChange("recordatorio7dCuerpoHtml", e.target.value)}
-                    disabled={!isAdmin}
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span>Recordatorio 1 día</span>
-                  <textarea
-                    className="min-h-[100px] rounded-md border border-border px-3 py-2 font-mono text-xs"
-                    value={plantillas.recordatorio1dCuerpoHtml ?? ""}
-                    onChange={(e) => handlePlantillaChange("recordatorio1dCuerpoHtml", e.target.value)}
-                    disabled={!isAdmin}
-                  />
-                </label>
-                <label className="flex flex-col gap-1 text-sm">
-                  <span>Enlace a fotos</span>
-                  <textarea
-                    className="min-h-[100px] rounded-md border border-border px-3 py-2 font-mono text-xs"
-                    value={plantillas.linkFotosCuerpoHtml ?? ""}
-                    onChange={(e) => handlePlantillaChange("linkFotosCuerpoHtml", e.target.value)}
-                    disabled={!isAdmin}
-                  />
-                </label>
+                <Textarea
+                  className="font-mono text-xs"
+                  disabled={!isAdmin}
+                  hint="HTML opcional. Vacío = plantilla predeterminada del servidor."
+                  label="Confirmación de inscripción"
+                  rows={5}
+                  value={plantillas.confirmacionCuerpoHtml ?? ""}
+                  onChange={(event) => handlePlantillaChange("confirmacionCuerpoHtml", event.target.value)}
+                />
+                <Textarea
+                  className="font-mono text-xs"
+                  disabled={!isAdmin}
+                  label="Recordatorio 7 días"
+                  rows={5}
+                  value={plantillas.recordatorio7dCuerpoHtml ?? ""}
+                  onChange={(event) => handlePlantillaChange("recordatorio7dCuerpoHtml", event.target.value)}
+                />
+                <Textarea
+                  className="font-mono text-xs"
+                  disabled={!isAdmin}
+                  label="Recordatorio 1 día"
+                  rows={5}
+                  value={plantillas.recordatorio1dCuerpoHtml ?? ""}
+                  onChange={(event) => handlePlantillaChange("recordatorio1dCuerpoHtml", event.target.value)}
+                />
+                <Textarea
+                  className="font-mono text-xs"
+                  disabled={!isAdmin}
+                  label="Enlace a fotos"
+                  rows={5}
+                  value={plantillas.linkFotosCuerpoHtml ?? ""}
+                  onChange={(event) => handlePlantillaChange("linkFotosCuerpoHtml", event.target.value)}
+                />
               </div>
             </Card>
           </div>

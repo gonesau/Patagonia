@@ -22,7 +22,7 @@ function timestampToIso(value: unknown): string | null {
 }
 
 export const listBackups = onCall(async (request) => {
-  assertAdmin(request);
+  await assertAdmin(request);
 
   const snapshot = await adminDb.collection("backups").orderBy("createdAt", "desc").limit(50).get();
   const backups: BackupListItem[] = snapshot.docs.map((doc) => {

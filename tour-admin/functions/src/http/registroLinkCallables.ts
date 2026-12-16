@@ -14,7 +14,7 @@ import { aHttpsError, consumirRateLimit, exigirAdmin, ipDe } from "./registroLin
 const publico = { invoker: "public" as const };
 
 export const crearLinkRegistroCallable = onCall(async (request) => {
-  const uid = exigirAdmin(request);
+  const uid = await exigirAdmin(request);
   const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
   if (!tourId) {
     throw new HttpsError("invalid-argument", "tourId es obligatorio.");
@@ -38,7 +38,7 @@ export const crearLinkRegistroCallable = onCall(async (request) => {
 });
 
 export const listarLinksRegistro = onCall(async (request) => {
-  exigirAdmin(request);
+  await exigirAdmin(request);
   const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
   if (!tourId) {
     throw new HttpsError("invalid-argument", "tourId es obligatorio.");
@@ -49,7 +49,7 @@ export const listarLinksRegistro = onCall(async (request) => {
 });
 
 export const revocarLinkRegistro = onCall(async (request) => {
-  exigirAdmin(request);
+  await exigirAdmin(request);
   const token = typeof request.data?.token === "string" ? request.data.token : "";
   if (!token) {
     throw new HttpsError("invalid-argument", "token es obligatorio.");

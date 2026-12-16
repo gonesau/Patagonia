@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Table, type TableRow } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
+import { notify } from "@/services/notify";
 import type { Terreno } from "@/types/terreno.types";
 
 interface TerrenosCrudSectionProps {
@@ -48,12 +51,11 @@ export function TerrenosCrudSection({
   const [factor, setFactor] = useState<string>(DEFAULT_FACTOR_INPUT);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [validationError, setValidationError] = useState<string | null>(null);
-  const [seedMessage, setSeedMessage] = useState<string | null>(null);
+  const [terrenoToDeactivate, setTerrenoToDeactivate] = useState<Terreno | null>(null);
 
   const handleSeedDefaults = async () => {
-    setSeedMessage(null);
     const created = await onSeedDefaults();
-    setSeedMessage(
+    notify.success(
       created > 0
         ? `Se sembraron ${created} terrenos por defecto.`
         : "La colección ya tenía registros; no se creó ningún terreno.",
@@ -83,10 +85,21 @@ export function TerrenosCrudSection({
     const payload = { nombre: trimmedNombre, descripcion: descripcion.trim(), factor: parsedFactor };
     if (editingId) {
       await onUpdate(editingId, payload);
+      notify.success("Terreno actualizado.");
     } else {
       await onCreate(payload);
+      notify.success("Terreno creado.");
     }
     resetForm();
+  };
+
+  const handleConfirmDeactivate = async () => {
+    if (!terrenoToDeactivate) {
+      return;
+    }
+    await onDeactivate(terrenoToDeactivate.id);
+    setTerrenoToDeactivate(null);
+    notify.success(`"${terrenoToDeactivate.nombre}" desactivado.`);
   };
 
   const rows: TableRow[] = items.map((item) => ({
@@ -98,6 +111,7 @@ export function TerrenosCrudSection({
       item.activo ? "Activo" : "Inactivo",
       <TableActions
         key={`${item.id}-actions`}
+        deleteLabel="Desactivar"
         onEdit={() => {
           setEditingId(item.id);
           setNombre(item.nombre);
@@ -105,7 +119,7 @@ export function TerrenosCrudSection({
           setFactor(item.factor.toFixed(1));
           setValidationError(null);
         }}
-        onDelete={() => void onDeactivate(item.id)}
+        onDelete={() => setTerrenoToDeactivate(item)}
       />,
     ],
   }));
@@ -115,7 +129,7 @@ export function TerrenosCrudSection({
       <div className="min-w-0">
         <Card>
           <h3 className="mb-2 font-heading text-lg">{title}</h3>
-          <p className="mb-2 text-xs text-neutral">
+          <p className="mb-2 text-xs text-content-secondary">
             El factor multiplicador (entre {MIN_FACTOR.toFixed(1)} y {MAX_FACTOR.toFixed(1)}) determina cuánto incrementa el puntaje
             de dificultad al usar este terreno. Solo el terreno más exigente seleccionado en la plantilla aplica.
           </p>
@@ -126,15 +140,12 @@ export function TerrenosCrudSection({
               onChange={(event) => setNombre(event.target.value)}
               disabled={isSubmitting}
             />
-            <label className="flex flex-col gap-1 text-sm text-textDark">
-              <span>Descripción</span>
-              <textarea
-                className="rounded-md border border-border bg-white px-3 py-2 outline-none ring-primary focus:ring-2"
-                value={descripcion}
-                disabled={isSubmitting}
-                onChange={(event) => setDescripcion(event.target.value)}
-              />
-            </label>
+            <Textarea
+              label="Descripción"
+              value={descripcion}
+              disabled={isSubmitting}
+              onChange={(event) => setDescripcion(event.target.value)}
+            />
             <Input
               label="Factor multiplicador"
               type="number"
@@ -145,7 +156,7 @@ export function TerrenosCrudSection({
               disabled={isSubmitting}
               onChange={(event) => setFactor(event.target.value)}
             />
-            {validationError ? <p className="text-sm text-danger">{validationError}</p> : null}
+            {validationError ? <p className="text-sm text-signal-danger">{validationError}</p> : null}
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button className="w-full" disabled={isSubmitting} onClick={() => void handleSave()}>
                 {isSubmitting ? "Guardando..." : editingId ? "Actualizar" : "Crear"}
@@ -162,8 +173,8 @@ export function TerrenosCrudSection({
       <div className="min-w-0 lg:col-span-2">
         <Card>
           {items.length === 0 ? (
-            <div className="mb-3 rounded-md border border-dashed border-primary/40 bg-primary/5 p-3 text-sm">
-              <p className="mb-2 text-textDark">
+            <div className="mb-3 rounded-md border border-dashed border-accent/40 bg-accent/5 p-3 text-sm">
+              <p className="mb-2 text-content">
                 No hay terrenos registrados. Puedes sembrar los 7 terrenos estandarizados (Pavimento, Tierra Compacta, Bosque con Raíces, Piedra Suelta, Lodo, Ceniza Volcánica, Roca Técnica) con sus factores oficiales.
               </p>
               <Button type="button" disabled={isSubmitting} onClick={() => void handleSeedDefaults()}>
@@ -171,10 +182,20 @@ export function TerrenosCrudSection({
               </Button>
             </div>
           ) : null}
-          {seedMessage ? <p className="mb-3 text-sm text-success">{seedMessage}</p> : null}
           <Table headers={["Nombre", "Descripción", "Factor", "Estado", "Acciones"]} rows={rows} />
         </Card>
       </div>
+      <ConfirmDialog
+        confirmLabel="Desactivar"
+        confirmingLabel="Desactivando..."
+        isConfirming={isSubmitting}
+        isDestructive
+        isOpen={Boolean(terrenoToDeactivate)}
+        message={`Se desactivará el terreno "${terrenoToDeactivate?.nombre ?? ""}". Dejará de estar disponible en plantillas nuevas.`}
+        title="Desactivar terreno"
+        onCancel={() => setTerrenoToDeactivate(null)}
+        onConfirm={() => void handleConfirmDeactivate()}
+      />
     </div>
   );
 }

@@ -9,6 +9,7 @@ import { MOTIVO_DEVOLUCION_MIN_LENGTH, normalizarSaldosInscripcion, remanenteDev
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
 import type { Pago } from "@/types/pago.types";
+import type { SubmitResult } from "@/types/submitResult.types";
 
 export interface RegistrarDevolucionModalSubmitPayload {
   inscripcionId: string;
@@ -27,7 +28,7 @@ interface RegistrarDevolucionModalProps {
   paymentMethods: MetodoPagoCatalogo[];
   isSubmitting: boolean;
   onClose: () => void;
-  onSubmit: (payload: RegistrarDevolucionModalSubmitPayload) => Promise<boolean>;
+  onSubmit: (payload: RegistrarDevolucionModalSubmitPayload) => Promise<SubmitResult>;
 }
 
 type RegistrarDevolucionContentProps = Omit<RegistrarDevolucionModalProps, "isOpen" | "inscripcion"> & {
@@ -95,7 +96,7 @@ function RegistrarDevolucionContent({
       return;
     }
     const metodoSeleccionado = paymentMethods.find((item) => item.id === metodoPagoId);
-    const success = await onSubmit({
+    const result = await onSubmit({
       inscripcionId: inscripcion.id,
       monto,
       metodoPagoId,
@@ -104,9 +105,11 @@ function RegistrarDevolucionContent({
       pagoOrigenId: pagoOrigenId || undefined,
       comprobantes,
     });
-    if (success) {
-      onClose();
+    if (!result.ok) {
+      setLocalError(result.errorMessage);
+      return;
     }
+    onClose();
   };
 
   const hasNothingToRefund = netoCobrado <= 0.01;

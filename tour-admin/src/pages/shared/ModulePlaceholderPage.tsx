@@ -11,7 +11,7 @@ export function ModulePlaceholderPage({ title, description }: ModulePlaceholderP
     <>
       <PageHeader title={title} description={description} />
       <Card>
-        <p className="text-textDark">
+        <p className="text-content">
           Módulo base implementado. Aquí se integrarán formularios, tablas, validaciones y flujos
           de negocio del plan de Patagonia.
         </p>

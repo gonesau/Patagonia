@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  getDoc,
   getDocs,
   limit as queryLimit,
   limit,
@@ -34,6 +35,14 @@ function isVisibleGuia(item: Guia): boolean {
 }
 
 export const guiasService = {
+  async getById(guiaId: string): Promise<Guia | null> {
+    const snapshot = await getDoc(doc(db, "guias", guiaId));
+    if (!snapshot.exists()) {
+      return null;
+    }
+    const guia = { id: snapshot.id, ...snapshot.data() } as Guia;
+    return isVisibleGuia(guia) ? guia : null;
+  },
   async list(): Promise<Guia[]> {
     const listQuery = query(guiasCollection, orderBy("creadoEn", "desc"));
     const snapshot = await getDocs(listQuery);

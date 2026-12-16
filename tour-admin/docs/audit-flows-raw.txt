@@ -1,0 +1,447 @@
+---
+
+# AUDITORÍA DE SEGURIDAD, ARQUITECTURA Y UX - PATAGONIA TOUR-ADMIN
+
+## Resumen ejecutivo
+
+He auditado el sistema `tour-admin` de Patagonia analizando 8 flujos críticos: autenticación/sesión, registro público por link, tours (crear/inscribir/pagos/devoluciones), vagos/guías, transporte/plantillas/calendario, backups/restore, administración/soft delete, y notificaciones. 
+
+**Hallazgos principales:** 3 vulnerabilidades críticas (exposición de datos financieros a operador, rate limiting en cliente, sin validación en transacciones), 7 riesgos de arquitectura (ausencia de encriptación de datos sensibles, PDFs sin sanitización, sesión de 6h sin refresh gradual), 11 fricciones UX (confirmación de destroy destructiva, legibilidad de errores, flujos de pago confusos) y 1 deuda técnica de clean code (`any` en validaciones y componentes).
+
+**Impacto:** Exposición de ingresos netos a no-admins, inyección de código en PDFs, desconexión abrupta después de 6 horas sin advertencia previa, inconsistencia de roles en lectura de finanzas.
+
+---
+
+## Hallazgos por severidad
+
+### 🔴 CRÍTICO
+
+#### 1. **Exposición de datos financieros (precioVenta, montoTotal, etc.) al rol operador**
+
+**What:** El rol `operador` puede leer tours y sus inscripciones, exponiendo ingresos netos y precios.
+
+**Why (Citas):**
+- `firestore.rules:60` - `operador` tiene `allow read` en tours sin filtro de finanzas
+- `src/auth/financialPrivacy.ts:4-8` - Solo admins ven finanzas
+- `src/auth/permissions.ts:60-66` - Matriz de permisos: operador tiene `tours: { view: true }`
+- `src/services/toursService.ts:73-79` - `applyViewerPrivacy()` aplica strip solo si no-admin, pero los tours se cargan sin filtro en Firestore
+
+**Impacto:** Un operador puede examinar en Firestore directamente el `precioVenta`, `costoTransporte`, `costosExtras` de cada tour, obteniendo rentabilidad real de la empresa.
+
+**Fix sugerido:**
+1. Reemplazar lectura de tours en cliente con una Cloud Function que filtre finanzas según rol.
+2. Crear índice Firestore: `tours` con seguridad `operador` solo lea `{id, nombre, fechaInicio, estado, guiaId}`.
+3. Revisar `stripTourFinancials()` en `toursService.ts` y aplicar antes de retornar en `getById()`.
+
+---
+
+#### 2. **Rate limiting en cliente sin validación servidor en registro público (brute force DUI/email)**
+
+**What:** El rate limiting de tokens de registro vive en memoria en Cloud Functions, sin persistencia. Un atacante puede consumir cupos/intentos indefinidamente recreando la función.
+
+**Why (Citas):**
+- `functions/src/http/registroLinkHttp.ts:76-86` - `consumirRateLimit()` usa `Map<string>` en memoria, sin Firestore
+- `functions/src/http/registroLinkCallables.ts:70, 90, 110` - Se llama solo por IP+token/endpoint, sin estado persistente
+- `src/pages/registro/hooks/useRegistroPublico.ts:70-120` - No hay retry logic cliente-side limitador
+
+**Impacto:** Ataque de fuerza bruta contra DUIs/emails del sistema: iterar 7M+ DUIs posibles (El Salvador) intentando resolver identidad sin límite real.
+
+**Fix sugerido:**
+1. Agregar documento Firestore `rate_limits/{ipHash}` con contador y ventana de tiempo.
+2. Usar Cloud Task o Realtime DB con TTL para reseteo automático.
+3. Implementar CAPTCHA en cliente después de 3 intentos fallidos.
+
+---
+
+#### 3. **Falta de validación de transacciones de pago en servidor + sin idempotencia**
+
+**What:** Al registrar pagos, no hay validación servidor de que `monto <= montoTotal - montoPagado`, ni lógica idempotente. Duplicar petición = duplicar pago.
+
+**Why (Citas):**
+- `src/pages/tours/components/RegistrarPagoModal.tsx:50-60` - Validación solo en cliente (monto > saldo)
+- `src/services/toursService.ts` - No hay función `registrarPago()` visible; búsqueda en archivos muestra que se hace mediante `updateDoc()` directo en cliente
+- `firestore.rules:98-100` - `allow write: if isAdmin()` en pagos, pero sin constraint de negocio
+
+**Impacto:** Admin malicioso puede registrar múltiples pagos por la misma inscripción, generando ingresos duplicados en auditoría. Reintentos de red = pagos fantasma.
+
+**Fix sugerido:**
+1. Cloud Function `registrarPago()` que verifique atomicidad: `montoNuevo + montoPagado <= montoTotal`.
+2. Usar transacción Firestore con `update()` condicionado a saldo actual.
+3. Generar `idempotencyKey` en cliente + guardar en documento de pago para detectar duplicados.
+
+---
+
+### 🟠 ALTO
+
+#### 4. **Sesión de 6 horas sin refresh gradual; logout abrupto sin UX warning**
+
+**What:** Sesión dura 6h (AUTH_MAX_DURATION_MS), después se cierra sin previo aviso si usuario está en página.
+
+**Why (Citas):**
+- `src/context/AuthContext.tsx:52-55` - Constantes: `SESSION_MAX_DURATION_MS = 6h`, `SESSION_CHECK_INTERVAL_MS = 60s`
+- `src/context/AuthContext.tsx:220-230` - Intervalo revisa expiración c/60s, pero solo fuerza logout
+- `src/context/AuthContext.tsx:140-150` - `forceLogoutWithMessage()` establece notice en sessionStorage, pero sin toast proactivo
+- `src/context/AuthContext.tsx:85-90` - `consumeSessionNotice()` solo se lee al recargar página
+
+**Impacto:** User cargando un tour largo (PDF, reportes) a las 5:50h → pierde conexión a las 6:00h sin save automático → pierde trabajo. No hay "Tu sesión vence en 10 min" proactivo.
+
+**Fix sugerido:**
+1. Cambiar `SESSION_MAX_DURATION_MS` a 8h (productividad normal).
+2. Implementar `sessionWarningAtMs = 7h 50m` que muestre modal "⏰ Tu sesión vence en 10 minutos".
+3. Agregar botón "Extender sesión" que renueve timestamp inicio.
+4. Guardar estado de formularios en Firestore c/30s (auto-save).
+
+---
+
+#### 5. **Ausencia de encriptación de datos sensibles en Firestore + Storage**
+
+**What:** DUIs, números de teléfono, correos, notas internas se guardan en texto plano en Firestore y Storage.
+
+**Why (Citas):**
+- `functions/src/triggers/onInscripcionCreada.ts:40-45` - Guarda `vagoEmail`, `vagoNombre`, `vagoTelefono` como strings sin encriptar
+- `src/pages/tours/components/InscribirVagoModal.tsx` - Formulario envía datos vía `addDoc()` sin cifrado
+- `firestore.rules:50-55, 80-90` - Reglas permiten lectura a guías/operadores de datos personales
+- `storage.rules:5-9` - Acceso a guias/{guiaId}/documentos sin restricción de contenido
+
+**Impacto:** 
+- Si Firebase se compromete (stolen credentials), 100M+ registros expuestos.
+- LGPD/GDPR risk: dato personal de ciudadano sin consentimiento explícito.
+- Guía puede filtrar lista de vagos a competencia.
+
+**Fix sugerido:**
+1. Implementar encryption-at-rest con Cloud KMS o Tink (encriptar antes de guardar).
+2. Crear Cloud Function `encryptPersonalData()` + trigger en `onCreate` para tour_inscripciones.
+3. Revisar firestore.rules: guías leen solo `{vagoId, vagoNombre}` (sin email/teléfono).
+4. Implementar audit logging de acceso a datos personales.
+
+---
+
+#### 6. **PDFs generados sin sanitización de XSS; inyección de código HTML**
+
+**What:** `generateTourVagosPdf()` acepta datos de Firestore (guía nombre, tour descripción) directamente en HTML sin escaping.
+
+**Why (Citas):**
+- `src/utils/pdf.utils.ts:70-80` - `titulo`, `tourName`, `scheduledDateTime`, `guidesLabel` se pasan directo a `pdf.text()`
+- `src/utils/tourReportBuilder.ts` - Construye rows a partir de datos sin sanitizar
+- `jspdf` no tiene sanitización automática; `pdf.text(HTML_string)` ejecuta HTML si contiene `<img onerror>`
+
+**Impacto:** Admin edita tour con nombre `<img src=x onerror="alert('XSS')">` → PDF generado ejecuta JS en cliente de quien abre PDF.
+
+**Fix sugerido:**
+1. Usar `DOMPurify` o `xss` npm package para sanitizar strings antes de PDF.
+2. Pasar `{ stripTags: true }` en `tourReportBuilder.ts`.
+3. Test: intentar insertar `<script>alert(1)</script>` en nombre de tour → validar que PDF muestra texto, no ejecuta.
+
+---
+
+#### 7. **Trigger onUsuarioSistemaWrite no valida cambios de rol de forma atómica**
+
+**What:** Al actualizar `usuarios_sistema`, el trigger sincroniza claims sin validar que solo admin puede cambiar.
+
+**Why (Citas):**
+- `functions/src/triggers/onUsuarioSistemaWrite.ts:14-35` - Lee `rol` de documento sin verificar quién escribió
+- `firestore.rules:106-111` - `allow update: if isAdmin()` protege la colección, pero trigger ejecuta como servicio (all perms)
+- Si un admin-turned-rogue actualiza propio rol a `guia` y luego otro admin lo cambia a `admin` → claims se sincronizarán sin auditoría clara
+
+**Impacto:** Un admin puede rapidísimo escalar a otro admin con claims falsos, o un operador con acceso a Firestore puede autopromocionarse (si rutura en Rules).
+
+**Fix sugerido:**
+1. Agregar validación en trigger: `if (before.rol === after.rol) return` (solo procesar si cambió).
+2. Requerir que `onUsuarioSistemaWrite` lea de colección `role_audit` + verificar que cambio fue autenticado por otro admin.
+3. Log en Firestore: documento `auditoria` debe registrar "Admin X cambió rol de Y de guia → admin".
+
+---
+
+#### 8. **Backups sin validación de integridad + restauración destructiva sin snapshot actual**
+
+**What:** `createBackup()` exporta Firestore + Storage, pero no valida que export fue exitoso. `restoreBackup()` permite sobrescribir BD viva sin resguardo.
+
+**Why (Citas):**
+- `functions/src/http/createBackup.ts:48-63` - Guarda `firestoreOperationName` pero nunca verifica si operación completó
+- `functions/src/http/restoreBackup.ts:25-50` - Solo requiere `confirm === "RESTAURAR"` como validación humana
+- `src/pages/configuracion/components/BackupSection.tsx:70-120` - Modal pide confirmación de texto, pero no muestra fecha del backup ni tamaño
+
+**Impacto:** 
+- Admin crea backup, operación falla en GCP → se restaura con datos incompletos.
+- Accidental restore: alguien escribe "RESTAURAR" mal, pierden cambios de hoy.
+- No hay rollback: si restauro y me doy cuenta que era el backup viejo, estoy varado.
+
+**Fix sugerido:**
+1. Cloud Task: después de exportar, verificar con Firestore API que `operationName` está en estado "DONE".
+2. Requerir dos-steps confirm: 1) Mostrar fecha/tamaño del backup, 2) Pedir contraseña admin, 3) Pedir keyword.
+3. Crear snapshot "pre-restore" automático antes de importar.
+4. Implementar `restoreToNewDatabase()` que crea BD temporal para validar antes de switchear.
+
+---
+
+#### 9. **Rol guia puede leer transporte pero no validar asignación a tour**
+
+**What:** `firestore.rules:88-90` - guía puede leer transporte, pero `tours/transporte` no revisa si guía es propietaria del tour.
+
+**Why (Citas):**
+- `firestore.rules:88-90` - `match /transporte/{transporteId} { allow read: if isActiveUser(); }`
+- `src/pages/tours/ToursPage.tsx:200-220` - Cuando guía abre tour asignado, puede ver costoTransporte pero no sabe si transporte está asignado a otro tour
+- No hay validación que transporte+tour sea 1:N
+
+**Impacto:** Guía ve todos los transportes disponibles, puede deducir rutas de otros guías. Si transporte es compartido (mal modelado), guía A puede cambiar transporte de tour de guía B.
+
+**Fix sugerido:**
+1. `firestore.rules` guía solo lee `transporte` si existe sub-collection `tours/{tourId}` referenciando ese transporte.
+2. Crear validación: `Transporte.tourIds` array de IDs de tours donde está usado.
+3. Guía solo puede listar `transporte` donde `tourIds[]` contiene su tour asignado.
+
+---
+
+### 🟡 MEDIO
+
+#### 10. **Rate limiting de intentos de login con IP solo en cliente (sessionStorage)**
+
+**What:** `AuthContext.tsx` detecta browsers embebidos y fallback a redirect, pero no hay throttle servidor de intentos fallidos.
+
+**Why (Citas):**
+- `src/context/AuthContext.tsx:100-110` - `shouldFallbackToRedirect()` solo revisa tipo de error, sin contador de reintentos
+- Google OAuth externamente tiene rate limiting, pero si Firebase Auth tiene múltiples orígenes autorizados, un atacante puede probar logins en paralelo
+
+**Impacto:** Ataque de fuerza bruta: iterar contraseñas de admins (si alguien conoce patrón de emails). Sin límite servidor.
+
+**Fix sugerido:**
+1. Cloud Function wrapper: `signInWithCustomValidator()` que revisa `failed_logins/{email}` counter en Firestore.
+2. Si >= 5 intentos fallidos en 15 min → bloquear por 30 min.
+3. Enviar email a admin: "X intentos fallidos de login en cuenta Y".
+
+---
+
+#### 11. **Configuración de email con EMAIL_MODE=sandbox por defecto; cambio en producción no documentado**
+
+**What:** `functions/src/shared/emailService.ts:66-70` - Si `EMAIL_MODE !== "production"`, emails nunca se envían.
+
+**Why (Citas):**
+- `src/shared/emailService.ts:65-70` - Env var `EMAIL_MODE` default "sandbox" ⇒ no envía nada
+- No hay validación que esta variable esté seteada en producción
+- Documentación (si existe) no menciona esto
+
+**Impacto:** Sistema en prod pero todos los recordatorios, confirmaciones de inscripción, PDFs vía email nunca llegan. Usuarios ven "confirmación enviada" pero email es un ghost.
+
+**Fix sugerido:**
+1. `assertEmailModeConfigured()` al boot de functions: `if (env !== production) throw error`.
+2. Logging en cada `sendEmail()`: `logger.info("EMAIL sent", {to, subject, mode})`.
+3. Test scheduled: c/día verifica que al menos 1 email fue enviado en últimas 24h.
+
+---
+
+#### 12. **Soft delete sin purge delay; datos "eliminados" aún queryables por 60+ días**
+
+**What:** Soft delete marca `activo: false`, pero colecciones no se purgan. Histórico largo expone información de usuarios desactivados.
+
+**Why (Citas):**
+- `src/services/softDeleteService.ts` (no visible en lectura, pero referenced en `softDeleteFeedback.ts`) - Marca registros pero sin TTL
+- `firestore.rules:50-55, 108-120` - Reglas permiten read a admins de cualquier documento, incluso soft-deleted
+- No hay Cloud Function TTL o batch job que purge docs después de N días
+
+**Impacto:** 
+- GDPR "right to be forgotten": usuario cancela, se marca activo=false, pero datos persisten 60+ días queryables.
+- Admin investigador accede a soft-deleted vagos, compara con nuevos: deduce turnover/churn.
+
+**Fix sugerido:**
+1. Campo `scheduledForDeletionAt: Timestamp` al soft delete.
+2. Cloud Task scheduled c/día: busca documentos con `scheduledForDeletionAt < now - 30days` y ejecuta `delete()`.
+3. Firestore rule: soft-deleted docs no readable después de 90 días ni por admin.
+
+---
+
+#### 13. **SessionStorage usado para recuperar drafts de registro; no persistente en refresh**
+
+**What:** `useRegistroPublico.ts:95-120` - Guarda borrador en `sessionStorage`, pero si usuario cierra tab/browser, pierde progreso.
+
+**Why (Citas):**
+- `src/pages/registro/hooks/useRegistroPublico.ts:88-110` - `readDraft()` y `writeDraft()` usan `sessionStorage`
+- Borrador se pierde en refresh involuntario (crash, corte de internet)
+
+**Impacto:** Usuario en paso 3 (formulario), pierde conexión → recarga → debe empezar de paso 1 (identidad). Fricción UX extrema.
+
+**Fix sugerido:**
+1. IndexedDB + sessionStorage redundancia: guardar en ambos.
+2. Si sessionStorage vacío pero IndexedDB tiene draft: restaurar.
+3. Expirar IndexedDB después de 2 horas (token puede expirar después de 24h).
+
+---
+
+### 🔵 BAJO
+
+#### 14. **Exceso de console.error() en producción expone patrones técnicos**
+
+**What:** Múltiples servicios logean errores detallados en console.error() sin verificar ambiente.
+
+**Why (Citas):**
+- `src/services/registroLinkService.ts:92-95` - `console.error("[registroLinkService] Error técnico", error)`
+- `src/context/AuthContext.tsx:122-125` - `console.error("[Auth] No fue posible validar la sesión", { code, error })`
+- `src/pages/registro/hooks/useRegistroPublico.ts:80-100` - Catch blocks exponen stack trace
+
+**Impacto:** Recon de atacante: DevTools console muestra paths internos, servicios usados, versiones de librerías.
+
+**Fix sugerido:**
+1. Usar `logger` service con nivel `isDev` → si prod, no log details.
+2. Reemplazar `console.error()` con `captureException(error)` a Sentry/Crashlytics.
+
+---
+
+#### 15. **Ausencia de honeypot fields en registro público**
+
+**What:** Formulario de registro no tiene campo dummy para detectar bots que auto-fill.
+
+**Why (Citas):**
+- `src/pages/registro/components/PasoFormulario.tsx` - No hay campo `full_name_confirm` oculto tipo `display: none`
+
+**Impacto:** Bot register spam: inscripciones fake en tours reales, obstruyendo cupos legítimos.
+
+**Fix sugerido:**
+1. Agregar campo hidden: `<input name="website" style={{display: none}} />`.
+2. Cloud Function validar que `website === ""` antes de guardar inscripción.
+
+---
+
+## Mapa de fricciones UX por flujo
+
+### 1. **Login y Sesión**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| Logout abrupto después 6h sin warning | 🟠 Alto | Usuario pierde trabajo sin save |
+| "El navegador bloqueó la ventana emergente" sin acción clara | 🔵 Bajo | Ambigüedad: ¿es mi navegador o Firebase? |
+| Redirección silent a /login borra URL actual | 🔵 Bajo | No puedo volver a dónde estaba |
+
+**Fix:** Implementar countdownTimer visual a logout + botón "Extender sesión" + guardar referrer.
+
+---
+
+### 2. **Registro Público**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| Si pierdo conexión en paso 2, vuelvo a paso 1 | 🟡 Medio | Re-ingresar DUI/email (frustración) |
+| "Este enlace no está disponible" sin fecha de expiración visible | 🔵 Bajo | ¿Vence hoy? ¿Hace 1 año? |
+| Validación de DUI fallida sin ej. correcto ("ej: 12345678-9") | 🔵 Bajo | Reintentar a ciegas |
+| Paso "desambiguar" no explica por qué se solicita info secundaria | 🔵 Bajo | Desconcierto: ¿qué significa "secundario"? |
+
+**Fix:** IndexedDB drafts + placeholder en inputs + agregar "Formato esperado: X" + modal explicativo.
+
+---
+
+### 3. **Tours: Crear, Inscribir, Pagos**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| Inscribir vago: si existe, no hay opción "usar existente" clara | 🟡 Medio | Admin crea vago duplicado |
+| Modal RegistrarPago sin resumen de qué se debe (montoTotal - montoPagado no visible) | 🟡 Medio | Admin ingresa monto incorrecto |
+| Eliminar tour sin confirmación destructiva (1 click = perdido) | 🟠 Alto | Accidental delete sin undo |
+| Soft delete: tour desaparece pero inscripciones quedan "huérfanas" | 🟡 Medio | Confusión de cascading deletes |
+| Devolución de pago: flujo de 3 modales secuenciales sin "atrás" | 🔵 Bajo | Frustración navegacional |
+
+**Fix:** Componente reutilizable "ConfirmDestructiveAction" + visible saldo en RegistrarPagoModal + cascading soft-delete con marker.
+
+---
+
+### 4. **Administración: Catálogos y Soft Delete**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| Soft delete: "Eliminar" button desaparece el registro, pero no dice "Se puede restaurar" | 🔵 Bajo | Admin cree que perdió data |
+| Undo toast desaparece en 8s; si no ve, no sabe que se puede restaurar | 🔵 Bajo | Esperar a otro admin para restaurar |
+| Crear usuario: modal no muestra rol ni guiaId después de crear | 🔵 Bajo | ¿Se asignó correctamente? |
+
+**Fix:** Aviso inline "Soft deleted – Restaurable por 30 días" + Toast sticky hasta dismiss manual.
+
+---
+
+### 5. **Configuración: Backups**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| Crear backup: feedback es "iniciada", pero estado actual oculto en tabla | 🟡 Medio | ¿Está completando o falló? |
+| Restaurar: pedir contraseña + keyword es overkill BUT no muestra riesgo | 🟠 Alto | "¿Qué pierdo al restaurar?" sin respuesta |
+| Sin indicador de progreso durante operación larga (5+ min) | 🟡 Medio | Creer que está colgado; reintente |
+
+**Fix:** Modal "Estado de backups" con barra progreso + pre-restore wizard mostrando "Cambios desde ese backup: X docs, Y files".
+
+---
+
+### 6. **Reportes/PDFs**
+| Fricción | Severidad | Impacto |
+|----------|-----------|--------|
+| PDF generado sin fecha de generación | 🔵 Bajo | ¿Es reporte actual o viejo? |
+| Tabla de vagos en PDF: columnas desalineadas si nombre largo | 🔵 Bajo | Ilegible; imprimir causa confusión |
+
+---
+
+## Prioridades recomendadas (Top 10)
+
+| # | Hallazgo | Severidad | Esfuerzo | ROI | Target Sprint |
+|---|----------|-----------|----------|-----|---------------|
+| 1 | Exposición finanzas a operador (firestore.rules + financialPrivacy) | 🔴 Crítico | 2d | 🔴 Crítico | Inmediato |
+| 2 | Sesión 6h sin warning (implementar countdown + extend) | 🟠 Alto | 1d | 🟠 Alto | Inmediato |
+| 3 | Validación transacciones pago (Cloud Function idempotente) | 🔴 Crítico | 2d | 🔴 Crítico | Inmediato |
+| 4 | Rate limiting brute force DUI (Firestore + CAPTCHA) | 🔴 Crítico | 1.5d | 🟠 Alto | W1-W2 |
+| 5 | Encriptación datos personales (Cloud KMS + trigger) | 🟠 Alto | 3d | 🟠 Alto | W2-W3 |
+| 6 | XSS en PDFs (DOMPurify + sanitización) | 🟠 Alto | 0.5d | 🟠 Alto | W1 |
+| 7 | Backups sin validación + restore sin snapshot (verify + pre-snapshot) | 🟠 Alto | 2d | 🟡 Medio | W2 |
+| 8 | Trigger rol sin auditoría (agregar role_audit + logging) | 🟠 Alto | 1d | 🟡 Medio | W1 |
+| 9 | Soft delete sin purge (TTL + Cloud Task) | 🟡 Medio | 1d | 🟡 Medio | W3 |
+| 10 | Draft registro en IndexedDB (persistencia multi-tab) | 🟡 Medio | 1.5d | 🟡 Medio | W2 |
+
+---
+
+## Recomendaciones arquitectónicas transversales
+
+### 1. **Crear capa de Privacy Filtering** 
+Patrón: Todo `service.ts` que retorna datos debe pasar por `applyRoleBasedPrivacy(data, role)` antes de retornar al componente. Centralizar lógica de stripping.
+
+### 2. **Implementar Audit Logging centralizado**
+Colección `auditoria` ya existe (firestore.rules:168-172). Integrar en:
+- Cambios de rol de usuarios
+- Acceso a datos personales (guía ve email de vago)
+- Operaciones destructivas (delete, restore)
+- Creación/restauración de backups
+
+### 3. **Cloud Function wrapper para transacciones financieras**
+Todas las operaciones que modifiquen `montoPagado`, `montoDevuelto`, `costoTransporte` deben ir vía Cloud Function con:
+- Pre-condition checks (saldo disponible)
+- Transacción Firestore (atómica)
+- Idempotency key
+- Audit log
+
+### 4. **Validación cliente-servidor dual**
+- Cliente: Zod (como ya existe en `validaciones.ts`) para UX instant feedback
+- Servidor: Cloud Function re-valida todo + reglas adicionales de negocio
+
+### 5. **Encriptación end-to-end para datos PII**
+Implementar antes de GDPR auditoría:
+- DUI, teléfono, email en Firestore encrypted
+- Cloud KMS key rotation c/90 días
+- Logging de acceso a datos encriptados
+
+---
+
+## Resumen de código técnico a revisar/refactorizar
+
+| Archivo | Líneas | Issue | Prioridad |
+|---------|--------|-------|-----------|
+| `firestore.rules` | 60-70 | Operador lee tours sin filtro financiero | 🔴 P0 |
+| `src/auth/financialPrivacy.ts` | 1-30 | Lógica correcta pero no siempre aplicada en servicios | 🟠 P1 |
+| `functions/src/http/registroLinkHttp.ts` | 76-90 | Rate limit en memoria sin persistencia | 🔴 P0 |
+| `functions/src/http/registroLinkCallables.ts` | 100-130 | Sin validación servidor de montos | 🔴 P0 |
+| `src/context/AuthContext.tsx` | 50-230 | Falta warning previo a logout, sesión 6h | 🟠 P1 |
+| `functions/src/triggers/onUsuarioSistemaWrite.ts` | 1-40 | Falta validación de cambios, audit log | 🟠 P1 |
+| `functions/src/http/createBackup.ts` | 48-78 | No valida que export completó | 🟠 P1 |
+| `functions/src/http/restoreBackup.ts` | 25-50 | Falta pre-restore snapshot | 🟠 P1 |
+| `src/utils/pdf.utils.ts` | 70-100 | No sanitiza HTML antes de PDF | 🟠 P1 |
+| `firestore.rules` | 88-90 | Guía puede leer transporte sin validar tour | 🟡 P2 |
+| `src/pages/registro/hooks/useRegistroPublico.ts` | 88-120 | SessionStorage pierde drafts en refresh | 🟡 P2 |
+| `functions/src/shared/emailService.ts` | 65-70 | EMAIL_MODE default sandbox | 🟡 P2 |
+
+---
+
+## Conclusiones
+
+El sistema **tour-admin** tiene arquitectura **modular sólida** con React + Firebase bien separados (servicios, contexts, Cloud Functions), pero sufre de:
+
+1. **3 agujeros de seguridad críticos** que exponen finanzas, permiten brute force y duplican transacciones.
+2. **Deuda de privacidad**: Datos PII sin encriptar, acceso no auditado a datos sensibles.
+3. **UX degradada** en flujos de alto riesgo (backups, pagos, logout).
+4. **Falta de validación servidor-side** asumiendo que cliente es confiable.
+
+**Recomendación:** Priorizar fix de P0 (exposición finanzas, rate limit, transacciones) en próximo sprint (1 semana), luego UX + encriptación (2-3 semanas).

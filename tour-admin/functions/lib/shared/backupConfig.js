@@ -32,13 +32,9 @@ async function getFirestoreAdmin() {
     }
     return firestoreAdminPromise;
 }
-function assertAdmin(request) {
-    if (!request.auth) {
-        throw new https_1.HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-    }
-    if (request.auth.token.rol !== "admin") {
-        throw new https_1.HttpsError("permission-denied", "Solo un administrador puede gestionar copias de seguridad.");
-    }
+async function assertAdmin(request) {
+    const { assertCallablePermission } = await import("./authorization.js");
+    await assertCallablePermission(request, "backup", "create");
 }
 function getProjectId() {
     const projectId = process.env.GCLOUD_PROJECT ?? process.env.GCP_PROJECT;

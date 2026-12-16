@@ -11,9 +11,9 @@ export type SessionErrorCode =
 
 const SESSION_ERROR_MESSAGES: Record<SessionErrorCode, string> = {
   "profile-not-found": "Tu usuario no está autorizado para acceder al sistema.",
-  "profile-inactive": "Tu usuario está desactivado, contacta a un administrador.",
-  "profile-load-failed": "No fue posible cargar tu perfil. Inténtalo de nuevo.",
-  "role-mismatch": "Tu sesión quedó desactualizada tras un cambio de permisos. Inicia sesión nuevamente.",
+  "profile-inactive": "Tu usuario está desactivado, contactá a un administrador.",
+  "profile-load-failed": "No fue posible cargar tu perfil. Intentá de nuevo.",
+  "role-mismatch": "Tu sesión quedó desactualizada tras un cambio de permisos. Iniciá sesión de nuevo.",
 };
 
 export class SessionError extends Error {
@@ -106,7 +106,10 @@ export type ProtectedRouteDecision = "loading" | "login" | "denied" | "allow";
 export function decideProtectedRoute(
   status: AuthStatus,
   role: UserRole | null,
-  allowedRoles?: UserRole[],
+  options?: {
+    allowedRoles?: UserRole[];
+    hasPermission?: boolean;
+  },
 ): ProtectedRouteDecision {
   if (status === "loading") {
     return "loading";
@@ -114,18 +117,25 @@ export function decideProtectedRoute(
   if (status === "unauthenticated" || !role) {
     return "login";
   }
-  if (allowedRoles && !allowedRoles.includes(role)) {
+  if (typeof options?.hasPermission === "boolean") {
+    return options.hasPermission ? "allow" : "denied";
+  }
+  if (options?.allowedRoles && !options.allowedRoles.includes(role)) {
     return "denied";
   }
   return "allow";
 }
 
-export function resolveHomeRoute(status: AuthStatus, role: UserRole | null): string | null {
+export function resolveHomeRoute(
+  status: AuthStatus,
+  role: UserRole | null,
+  roleDefinition?: Parameters<typeof getDefaultRoute>[0],
+): string | null {
   if (status === "loading") {
     return null;
   }
   if (status === "unauthenticated" || !role) {
     return "/login";
   }
-  return getDefaultRoute(role);
+  return getDefaultRoute(roleDefinition ?? role);
 }

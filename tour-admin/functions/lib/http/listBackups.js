@@ -14,7 +14,7 @@ function timestampToIso(value) {
     return null;
 }
 exports.listBackups = (0, https_1.onCall)(async (request) => {
-    (0, backupConfig_1.assertAdmin)(request);
+    await (0, backupConfig_1.assertAdmin)(request);
     const snapshot = await firebaseAdmin_1.adminDb.collection("backups").orderBy("createdAt", "desc").limit(50).get();
     const backups = snapshot.docs.map((doc) => {
         const data = doc.data();

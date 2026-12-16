@@ -7,8 +7,8 @@ import { timestampToDate } from "./firestoreMappers";
 
 function readTokenRole(claims: Record<string, unknown>): UserRole | null {
   const value = claims.rol;
-  if (value === "admin" || value === "guia" || value === "operador") {
-    return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    return value.trim();
   }
   return null;
 }

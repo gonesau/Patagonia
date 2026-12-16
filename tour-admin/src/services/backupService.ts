@@ -1,5 +1,5 @@
 import { httpsCallable } from "firebase/functions";
-import { functions } from "./firebase";
+import { getFirebaseFunctions } from "./firebase";
 
 export type BackupStatus = "pending" | "completed" | "failed" | "unknown";
 
@@ -28,22 +28,22 @@ interface RestoreBackupResult {
 
 export const backupService = {
   async create(): Promise<CreateBackupResult> {
-    const callable = httpsCallable(functions, "createBackup");
+    const callable = httpsCallable(getFirebaseFunctions(), "createBackup");
     const result = await callable({});
     return result.data as CreateBackupResult;
   },
   async list(): Promise<BackupRecord[]> {
-    const callable = httpsCallable(functions, "listBackups");
+    const callable = httpsCallable(getFirebaseFunctions(), "listBackups");
     const result = await callable({});
     return (result.data as { backups: BackupRecord[] }).backups;
   },
   async getStatus(backupId: string): Promise<BackupStatus> {
-    const callable = httpsCallable(functions, "getBackupStatus");
+    const callable = httpsCallable(getFirebaseFunctions(), "getBackupStatus");
     const result = await callable({ backupId });
     return (result.data as BackupStatusResult).status;
   },
   async restore(backupId: string, confirm: string): Promise<RestoreBackupResult> {
-    const callable = httpsCallable(functions, "restoreBackup");
+    const callable = httpsCallable(getFirebaseFunctions(), "restoreBackup");
     const result = await callable({ backupId, confirm });
     return result.data as RestoreBackupResult;
   },

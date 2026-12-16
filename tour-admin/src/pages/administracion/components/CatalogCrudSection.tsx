@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { Card } from "@/components/ui/Card";
 import { Input } from "@/components/ui/Input";
+import { Textarea } from "@/components/ui/Textarea";
 import { Button } from "@/components/ui/Button";
+import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Table, type TableRow } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
+import { notify } from "@/services/notify";
 import type { CatalogItem } from "@/types/catalog.types";
 
 interface CatalogCrudSectionProps<T extends CatalogItem> {
@@ -26,6 +29,7 @@ export function CatalogCrudSection<T extends CatalogItem>({
   const [nombre, setNombre] = useState<string>("");
   const [descripcion, setDescripcion] = useState<string>("");
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [itemToDeactivate, setItemToDeactivate] = useState<T | null>(null);
 
   const resetForm = () => {
     setNombre("");
@@ -39,10 +43,21 @@ export function CatalogCrudSection<T extends CatalogItem>({
     }
     if (editingId) {
       await onUpdate(editingId, { nombre: nombre.trim(), descripcion: descripcion.trim() });
+      notify.success("Registro actualizado.");
     } else {
       await onCreate({ nombre: nombre.trim(), descripcion: descripcion.trim() } as Pick<T, "nombre" | "descripcion">);
+      notify.success("Registro creado.");
     }
     resetForm();
+  };
+
+  const handleConfirmDeactivate = async () => {
+    if (!itemToDeactivate) {
+      return;
+    }
+    await onDeactivate(itemToDeactivate.id);
+    setItemToDeactivate(null);
+    notify.success(`"${itemToDeactivate.nombre}" desactivado.`);
   };
 
   const rows: TableRow[] = items.map((item) => ({
@@ -53,12 +68,13 @@ export function CatalogCrudSection<T extends CatalogItem>({
       item.activo ? "Activo" : "Inactivo",
       <TableActions
         key={`${item.id}-actions`}
+        deleteLabel="Desactivar"
         onEdit={() => {
           setEditingId(item.id);
           setNombre(item.nombre);
           setDescripcion(item.descripcion);
         }}
-        onDelete={() => void onDeactivate(item.id)}
+        onDelete={() => setItemToDeactivate(item)}
       />,
     ],
   }));
@@ -69,16 +85,19 @@ export function CatalogCrudSection<T extends CatalogItem>({
         <Card>
           <h3 className="mb-2 font-heading text-lg">{title}</h3>
           <div className="grid gap-2">
-          <Input label="Nombre" value={nombre} onChange={(event) => setNombre(event.target.value)} disabled={isSubmitting} />
-          <label className="flex flex-col gap-1 text-sm text-textDark">
-            <span>Descripción</span>
-            <textarea
-              className="rounded-md border border-border bg-white px-3 py-2 outline-none ring-primary focus:ring-2"
+            <Input
+              disabled={isSubmitting}
+              isRequired
+              label="Nombre"
+              value={nombre}
+              onChange={(event) => setNombre(event.target.value)}
+            />
+            <Textarea
+              label="Descripción"
               value={descripcion}
               disabled={isSubmitting}
               onChange={(event) => setDescripcion(event.target.value)}
             />
-          </label>
             <div className="flex flex-col gap-2 sm:flex-row">
               <Button className="w-full" disabled={isSubmitting} onClick={() => void handleSave()}>
                 {isSubmitting ? "Guardando..." : editingId ? "Actualizar" : "Crear"}
@@ -97,6 +116,17 @@ export function CatalogCrudSection<T extends CatalogItem>({
           <Table headers={["Nombre", "Descripción", "Estado", "Acciones"]} rows={rows} />
         </Card>
       </div>
+      <ConfirmDialog
+        confirmLabel="Desactivar"
+        confirmingLabel="Desactivando..."
+        isConfirming={isSubmitting}
+        isDestructive
+        isOpen={Boolean(itemToDeactivate)}
+        message={`Se desactivará "${itemToDeactivate?.nombre ?? ""}". Dejará de aparecer en los selectores operativos.`}
+        title="Desactivar registro"
+        onCancel={() => setItemToDeactivate(null)}
+        onConfirm={() => void handleConfirmDeactivate()}
+      />
     </div>
   );
 }

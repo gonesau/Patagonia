@@ -1,94 +1,91 @@
 import { Navigate } from "react-router-dom";
+import { AlertCircle, ArrowRight } from "lucide-react";
+import { RouteProfile } from "@/components/brand/RouteProfile";
+import { Spinner } from "@/components/ui/Spinner";
 import { useAuth } from "@/hooks/useAuth";
-import { ArrowRight, Loader2, AlertCircle } from "lucide-react";
+import { useDocumentMeta } from "@/hooks/useDocumentMeta";
+
+function LoginBrandPanel() {
+  return (
+    <div className="relative hidden w-1/2 items-center justify-center bg-sidebar lg:flex">
+      <div className="relative z-10 max-w-lg p-12 text-on-sidebar">
+        <RouteProfile className="mb-8 h-10 w-56 text-on-sidebar" />
+        <p className="font-heading text-3xl leading-tight">Patagonia</p>
+        <p className="mt-4 text-lg text-on-sidebar/90">Quién sale, quién guía, quién pagó.</p>
+      </div>
+    </div>
+  );
+}
+
+function LoginNotice({ message, tone }: { message: string; tone: "warning" | "danger" }) {
+  const toneClassName =
+    tone === "danger"
+      ? "border-signal-danger/20 bg-signal-danger/10 text-signal-danger"
+      : "border-signal-warning-fill/40 bg-signal-warning-fill/15 text-signal-warning";
+
+  return (
+    <div className={`flex items-start gap-3 rounded-xl border p-4 text-sm ${toneClassName}`} role={tone === "danger" ? "alert" : "status"}>
+      <AlertCircle aria-hidden="true" className="mt-0.5 shrink-0" size={20} />
+      <p>{message}</p>
+    </div>
+  );
+}
 
 export function LoginPage() {
-  const { authStatus, isLoading, errorMessage, isEmbeddedBrowser, signInWithGoogle } = useAuth();
+  const { authStatus, isSigningIn, errorMessage, isEmbeddedBrowser, signInWithGoogle } = useAuth();
+  const isSessionLoading = authStatus === "loading";
+  const isBusy = isSessionLoading || isSigningIn;
+  useDocumentMeta({ title: "Iniciar sesión", description: "Acceso al panel de administración de SoyVago.", shouldIndex: false });
 
   if (authStatus === "authenticated") {
     return <Navigate to="/" replace />;
   }
 
-  const handleContinue = () => {
-    void signInWithGoogle();
-  };
-
   return (
-    <div className="flex min-h-screen bg-surface dark:bg-dark-900 text-textDark dark:text-textLight font-body">
-      {/* Lado Izquierdo - Visual / Glassmorphism */}
-      <div className="hidden lg:flex w-1/2 relative overflow-hidden bg-dark-900 items-center justify-center">
-        {/* Mesh Gradient Background */}
-        <div className="absolute top-0 left-0 w-full h-full opacity-80 mix-blend-screen pointer-events-none">
-          <div className="absolute top-[-10%] left-[-10%] w-[50%] h-[50%] rounded-full bg-primary/30 blur-[120px] animate-pulse" />
-          <div className="absolute bottom-[-10%] right-[-10%] w-[60%] h-[60%] rounded-full bg-secondary/20 blur-[100px]" />
-          <div className="absolute top-[40%] left-[30%] w-[40%] h-[40%] rounded-full bg-success/20 blur-[90px]" />
-        </div>
-        
-        {/* Contenido Visual */}
-        <div className="relative z-10 p-12 max-w-lg">
-          <div className="h-16 w-16 rounded-2xl bg-white/10 backdrop-blur-xl border border-white/20 flex items-center justify-center mb-8 shadow-soft">
-            <span className="text-3xl font-heading font-bold text-white">P</span>
-          </div>
-          <h1 className="text-4xl font-heading font-bold text-white mb-6 leading-tight uppercase tracking-wider">
-            SISTEMA PATAGONIA
-          </h1>
-          <h2 className="text-white/90 text-xl font-heading">
-            Bienvenido a la administración de SoyVago
-          </h2>
-        </div>
-      </div>
+    <div className="flex min-h-screen bg-surface font-body text-content">
+      <LoginBrandPanel />
 
-      {/* Lado Derecho - Formulario de Acceso */}
-      <div className="w-full lg:w-1/2 flex flex-col items-center justify-center p-8 relative">
+      <main className="relative flex w-full flex-col items-center justify-center p-8 lg:w-1/2">
         <div className="w-full max-w-[400px] space-y-8">
-          
           <div className="space-y-2 text-center lg:text-left">
-            <h1 className="font-heading text-3xl font-bold tracking-tight">Te damos la bienvenida</h1>
-            <p className="text-neutral">Ingresa para continuar a Patagonia Admin</p>
+            <RouteProfile className="mx-auto mb-4 h-8 w-40 text-content lg:hidden" />
+            <h1 className="font-heading text-3xl font-bold tracking-tight">Inicio de sesión</h1>
+            <p className="text-content-secondary">Ingresá para continuar a Patagonia Admin</p>
           </div>
 
-          {isEmbeddedBrowser && (
-            <div className="p-4 rounded-xl bg-warning/10 border border-warning/20 flex items-start gap-3 text-sm text-warning">
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <p>Navegador integrado detectado. Recomendamos usar Safari o Chrome.</p>
-            </div>
-          )}
+          {isEmbeddedBrowser ? (
+            <LoginNotice message="Navegador integrado detectado. Recomendamos usar Safari o Chrome." tone="warning" />
+          ) : null}
+          {errorMessage ? <LoginNotice message={errorMessage} tone="danger" /> : null}
 
-          {errorMessage && (
-            <div
-              className="p-4 rounded-xl bg-danger/10 border border-danger/20 flex items-start gap-3 text-sm text-danger"
-              role="alert"
-            >
-              <AlertCircle className="w-5 h-5 flex-shrink-0 mt-0.5" />
-              <p>{errorMessage}</p>
-            </div>
-          )}
-
-          <div className="space-y-6">
-            <button
-              onClick={handleContinue}
-              disabled={isLoading}
-              className="group relative w-full h-12 flex items-center justify-center gap-2 rounded-xl bg-primary text-white font-semibold text-base transition-all duration-300 hover:bg-[#4b8a81] hover:-translate-y-px hover:shadow-soft active:scale-[0.98] disabled:opacity-70 disabled:hover:translate-y-0 disabled:active:scale-100 focus:outline-none focus:ring-2 focus:ring-primary focus:ring-offset-2 focus:ring-offset-surface dark:focus:ring-offset-dark-900"
-            >
-              {isLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <>
-                  <span className="relative z-10">Iniciar sesión con Google</span>
-                  <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
-                </>
-              )}
-            </button>
-          </div>
-
-          {/* Footer Secundario */}
-          <div className="pt-8 text-center">
-             <p className="text-xs text-neutral/60">
-              Al continuar, aceptas nuestros Términos de Servicio y Política de Privacidad.
-             </p>
-          </div>
+          <button
+            aria-busy={isBusy || undefined}
+            className="group relative flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand text-base font-semibold text-on-accent transition duration-200 hover:bg-sidebar hover:text-on-sidebar hover:shadow-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:opacity-70"
+            disabled={isBusy}
+            onClick={() => void signInWithGoogle()}
+            type="button"
+          >
+            {isSessionLoading ? (
+              <>
+                <Spinner size={20} />
+                <span>Revisando la sesión...</span>
+              </>
+            ) : null}
+            {isSigningIn ? (
+              <>
+                <Spinner size={20} />
+                <span>Conectando con Google...</span>
+              </>
+            ) : null}
+            {!isBusy ? (
+              <>
+                <span>Iniciar sesión con Google</span>
+                <ArrowRight aria-hidden="true" size={20} />
+              </>
+            ) : null}
+          </button>
         </div>
-      </div>
+      </main>
     </div>
   );
 }

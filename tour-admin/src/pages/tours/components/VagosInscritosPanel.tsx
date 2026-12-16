@@ -160,7 +160,7 @@ function VagoDetail({ vago }: { vago: Vago }) {
       <DetailItem label="Género" value={vago.genero || EMPTY_VALUE} />
       <DetailItem label="Edad" value={calculateAge(vago.fechaNacimiento)} />
       <DetailItem label="Nivel de experiencia" value={vago.nivelExperiencia || vago.nivelExperienciaId || EMPTY_VALUE} />
-      <DetailItem isWide label="Email" value={vago.email || EMPTY_VALUE} />
+      <DetailItem isWide label="Correo" value={vago.email || EMPTY_VALUE} />
       <DetailItem isWide label="Teléfono" value={vago.telefono || EMPTY_VALUE} />
       <DetailItem isWide label="Contacto de emergencia" value={emergencia} />
       {vago.restriccionesMedicas ? <DetailItem isWide label="Restricciones médicas" value={vago.restriccionesMedicas} /> : null}
@@ -381,7 +381,7 @@ export function VagosInscritosPanel({
           />,
           "Nombre",
           "Teléfono",
-          "Email",
+          "Correo",
           ...(canViewFinancial ? ["Total", "Pagado", "Pendiente"] : []),
           "Acciones",
         ]}
@@ -397,7 +397,7 @@ export function VagosInscritosPanel({
               title={renderNameButton(item)}
               fields={[
                 { label: "Teléfono", value: item.vagoTelefono || EMPTY_VALUE },
-                { label: "Email", value: item.vagoEmail || EMPTY_VALUE },
+                { label: "Correo", value: item.vagoEmail || EMPTY_VALUE },
                 ...(canViewFinancial
                   ? [
                       { label: "Total", value: <MontoTotalCell item={item} /> },

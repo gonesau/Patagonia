@@ -27,7 +27,7 @@ function toBackupError(error: unknown): HttpsError {
 }
 
 export const createBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, async (request) => {
-  assertAdmin(request);
+  await assertAdmin(request);
 
   const backupId = formatBackupId(new Date());
   const backupBucket = getBackupBucketName();

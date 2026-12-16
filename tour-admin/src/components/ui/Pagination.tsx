@@ -33,7 +33,7 @@ export function Pagination({
   return (
     <nav
       aria-label="Paginación"
-      className={`flex items-center justify-between gap-2 rounded-lg border border-border bg-white px-3 py-2 ${className}`}
+      className={`flex items-center justify-between gap-2 rounded-lg border border-separator bg-card px-3 py-2 ${className}`}
     >
       <Button
         className="min-h-11 shrink-0"
@@ -44,7 +44,7 @@ export function Pagination({
       >
         Anterior
       </Button>
-      <span className="text-center text-sm text-textDark">{getRangeLabel(currentPage, pageSize, totalItems)}</span>
+      <span className="text-center text-sm text-content">{getRangeLabel(currentPage, pageSize, totalItems)}</span>
       <Button
         className="min-h-11 shrink-0"
         disabled={currentPage >= totalPages}

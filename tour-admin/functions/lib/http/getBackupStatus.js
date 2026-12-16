@@ -6,7 +6,7 @@ const firestore_1 = require("firebase-admin/firestore");
 const firebaseAdmin_1 = require("../shared/firebaseAdmin");
 const backupConfig_1 = require("../shared/backupConfig");
 exports.getBackupStatus = (0, https_1.onCall)(async (request) => {
-    (0, backupConfig_1.assertAdmin)(request);
+    await (0, backupConfig_1.assertAdmin)(request);
     const { backupId } = request.data;
     if (!backupId) {
         throw new https_1.HttpsError("invalid-argument", "backupId es obligatorio.");

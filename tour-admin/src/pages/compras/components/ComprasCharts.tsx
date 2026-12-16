@@ -10,6 +10,7 @@ import {
   YAxis,
 } from "recharts";
 import { ChartCard } from "@/pages/dashboard/components/ChartCard";
+import { buildAxisTick, buildTooltipContentStyle, formatCompactCurrency, useChartPalette } from "@/theme/chartTokens";
 import type { Compra } from "@/types/compra.types";
 
 function monthKey(d: Date): string {
@@ -32,6 +33,7 @@ interface Props {
 
 export function ComprasCharts({ compras }: Props) {
   const isMobile = useIsMobile();
+  const palette = useChartPalette();
   const porCategoria = useMemo(() => {
     const map = new Map<string, number>();
     for (const item of compras) {
@@ -57,9 +59,18 @@ export function ComprasCharts({ compras }: Props) {
 
   return (
     <div className="mb-4 grid gap-4 lg:grid-cols-2">
-      <ChartCard title="Gastos por categoría (total histórico)">
+      <ChartCard
+        title="Gastos por categoría (total histórico)"
+        table={{
+          headers: ["Categoría", "Monto"],
+          rows: porCategoria.map((item) => ({
+            key: item.categoria,
+            cells: [item.categoria, `$${item.monto.toFixed(2)}`],
+          })),
+        }}
+      >
         {porCategoria.length === 0 ? (
-          <p className="py-8 text-center text-sm text-neutral">Sin datos de compras</p>
+          <p className="py-8 text-center text-sm text-content-secondary">Sin datos de compras</p>
         ) : (
           <ResponsiveContainer width="100%" height={240}>
             <BarChart
@@ -67,46 +78,53 @@ export function ComprasCharts({ compras }: Props) {
               layout="vertical"
               margin={{ top: 4, right: 12, left: 4, bottom: 0 }}
             >
-              <CartesianGrid strokeDasharray="3 3" stroke="#d0e8e5" horizontal={false} />
-              <XAxis type="number" tick={{ fontSize: 11, fill: "#6b7b7a" }} tickFormatter={(v) => `$${v}`} />
+              <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} horizontal={false} />
+              <XAxis type="number" tick={buildAxisTick(palette)} tickFormatter={formatCompactCurrency} />
               <YAxis
                 type="category"
                 dataKey="categoria"
                 width={isMobile ? 80 : 120}
-                tick={{ fontSize: 10, fill: "#6b7b7a" }}
+                tick={buildAxisTick(palette)}
                 interval={0}
               />
               <Tooltip
-                contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #d0e8e5" }}
+                contentStyle={buildTooltipContentStyle(palette)}
                 formatter={(v) => [`$${Number(v ?? 0).toFixed(2)}`, "Monto"]}
               />
-              <Bar dataKey="monto" fill="#5ea59b" radius={[0, 4, 4, 0]} maxBarSize={22} />
+              <Bar dataKey="monto" fill={palette.primary} isAnimationActive={false} radius={[0, 4, 4, 0]} maxBarSize={22} />
             </BarChart>
           </ResponsiveContainer>
         )}
       </ChartCard>
-      <ChartCard title="Gastos por mes">
+      <ChartCard
+        title="Gastos por mes"
+        table={{
+          headers: ["Mes", "Monto"],
+          rows: porMes.map((item) => ({
+            key: item.mes,
+            cells: [item.mes, `$${item.monto.toFixed(2)}`],
+          })),
+        }}
+      >
         {porMes.length === 0 ? (
-          <p className="py-8 text-center text-sm text-neutral">Sin datos de compras</p>
+          <p className="py-8 text-center text-sm text-content-secondary">Sin datos de compras</p>
         ) : (
           <ResponsiveContainer width="100%" height={240}>
             <BarChart data={porMes} margin={{ top: 4, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#d0e8e5" vertical={false} />
-              <XAxis dataKey="mes" tick={{ fontSize: 11, fill: "#6b7b7a" }} axisLine={false} tickLine={false} />
+              <CartesianGrid strokeDasharray="3 3" stroke={palette.grid} vertical={false} />
+              <XAxis dataKey="mes" tick={buildAxisTick(palette)} axisLine={false} tickLine={false} />
               <YAxis
-                tick={{ fontSize: 11, fill: "#6b7b7a" }}
+                tick={buildAxisTick(palette)}
                 axisLine={false}
                 tickLine={false}
-                tickFormatter={(v) =>
-                  `$${Number(v ?? 0) >= 1000 ? `${(Number(v ?? 0) / 1000).toFixed(1)}k` : Number(v ?? 0)}`
-                }
+                tickFormatter={formatCompactCurrency}
                 width={isMobile ? 40 : 48}
               />
               <Tooltip
-                contentStyle={{ fontSize: 12, borderRadius: 8, border: "1px solid #d0e8e5" }}
+                contentStyle={buildTooltipContentStyle(palette)}
                 formatter={(v) => [`$${Number(v ?? 0).toFixed(2)}`, "Monto"]}
               />
-              <Bar dataKey="monto" fill="#7eb8b0" radius={[4, 4, 0, 0]} maxBarSize={36} />
+              <Bar dataKey="monto" fill={palette.secondary} isAnimationActive={false} radius={[4, 4, 0, 0]} maxBarSize={36} />
             </BarChart>
           </ResponsiveContainer>
         )}

@@ -1,8 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { QueryDocumentSnapshot, DocumentData } from "firebase/firestore";
+import { invalidateOperationalQueries } from "@/hooks/queries/invalidateEntityQueries";
+import {
+  useGuiasQuery,
+  useMetodosPagoActivosQuery,
+  usePlantillasPageQuery,
+} from "@/hooks/queries/useCatalogQueries";
+import { usePermissions } from "@/hooks/usePermissions";
 import { toursService } from "@/services/toursService";
-import { plantillasService } from "@/services/plantillasService";
-import { guiasService } from "@/services/guiasService";
 import { vagosService } from "@/services/vagosService";
 import { inscripcionesService } from "@/services/inscripcionesService";
 import { pagosService } from "@/services/pagosService";
@@ -10,7 +15,6 @@ import { devolucionesService } from "@/services/devolucionesService";
 import { resolverEstadoPago } from "@/domain/ledgerInscripcion";
 import type { ComprobanteAdjunto } from "@/types/comprobante.types";
 import type { Devolucion } from "@/types/devolucion.types";
-import { metodosPagoService } from "@/services/metodosPagoService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import type { TourOcurrencia, TourPlantilla } from "@/types/tour.types";
 import type { Guia } from "@/types/guia.types";
@@ -19,6 +23,7 @@ import type { Inscripcion } from "@/types/inscripcion.types";
 import type { Pago } from "@/types/pago.types";
 import type { MetodoPagoCatalogo } from "@/types/metodoPago.types";
 import type { UsuarioSistema } from "@/types/usuario.types";
+import { SUBMIT_OK, submitFailure, type SubmitResult } from "@/types/submitResult.types";
 
 const TOURS_PAGE_SIZE = 20;
 
@@ -70,6 +75,7 @@ interface UseToursPageStateResult {
   metodosPagoCatalog: MetodoPagoCatalogo[];
   selectedTourId: string;
   errorMessage: string | null;
+  isLoadingTours: boolean;
   hasMoreTours: boolean;
   isLoadingMoreTours: boolean;
   isSubmittingInscripcion: boolean;
@@ -80,10 +86,10 @@ interface UseToursPageStateResult {
   setErrorMessage: (message: string | null) => void;
   reloadTours: () => Promise<void>;
   loadMoreTours: () => Promise<void>;
-  createInscripcionConPagoInicial: (payload: CreateInscripcionConPagoPayload) => Promise<boolean>;
-  createPago: (payload: CreatePagoPayload) => Promise<boolean>;
-  createDevolucion: (payload: CreateDevolucionPayload) => Promise<boolean>;
-  updateMontoAcordado: (inscripcionId: string, nuevoMonto: number) => Promise<boolean>;
+  createInscripcionConPagoInicial: (payload: CreateInscripcionConPagoPayload) => Promise<SubmitResult>;
+  createPago: (payload: CreatePagoPayload) => Promise<SubmitResult>;
+  createDevolucion: (payload: CreateDevolucionPayload) => Promise<SubmitResult>;
+  updateMontoAcordado: (inscripcionId: string, nuevoMonto: number) => Promise<SubmitResult>;
   cancelInscripcion: (inscripcionId: string) => Promise<boolean>;
   loadDetailData: (tourId: string) => Promise<void>;
 }
@@ -93,16 +99,26 @@ function resolveEstadoPago(montoPagado: number, montoTotal: number): Inscripcion
 }
 
 export function useToursPageState(profile: UsuarioSistema | null): UseToursPageStateResult {
+  const { can, restrictsAssignedTours } = usePermissions();
+  const canManageTourCatalog = can("view", "plantillas") || can("create", "tours") || can("update", "tours");
+  const isAdmin = canManageTourCatalog && !restrictsAssignedTours;
+  const plantillasQuery = usePlantillasPageQuery(200, can("view", "plantillas") || canManageTourCatalog);
+  const guiasQuery = useGuiasQuery(can("view", "guias") || canManageTourCatalog);
+  const metodosPagoQuery = useMetodosPagoActivosQuery(Boolean(profile));
+  const plantillas = useMemo(
+    () => (plantillasQuery.data ?? []).filter((item) => item.activa),
+    [plantillasQuery.data],
+  );
+  const guias = guiasQuery.data ?? [];
+  const metodosPagoCatalog: MetodoPagoCatalogo[] = metodosPagoQuery.data ?? [];
   const [tours, setTours] = useState<TourOcurrencia[]>([]);
-  const [plantillas, setPlantillas] = useState<TourPlantilla[]>([]);
-  const [guias, setGuias] = useState<Guia[]>([]);
   const [vagos, setVagos] = useState<Vago[]>([]);
   const [inscripciones, setInscripciones] = useState<Inscripcion[]>([]);
   const [pagos, setPagos] = useState<Pago[]>([]);
   const [devoluciones, setDevoluciones] = useState<Devolucion[]>([]);
-  const [metodosPagoCatalog, setMetodosPagoCatalog] = useState<MetodoPagoCatalogo[]>([]);
   const [selectedTourId, setSelectedTourId] = useState<string>("");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [isLoadingTours, setIsLoadingTours] = useState<boolean>(true);
   const [hasMoreTours, setHasMoreTours] = useState<boolean>(false);
   const [isLoadingMoreTours, setIsLoadingMoreTours] = useState<boolean>(false);
   const [isSubmittingInscripcion, setIsSubmittingInscripcion] = useState<boolean>(false);
@@ -111,36 +127,24 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
   const [isSubmittingMonto, setIsSubmittingMonto] = useState<boolean>(false);
   const [toursCursor, setToursCursor] = useState<QueryDocumentSnapshot<DocumentData> | undefined>(undefined);
 
-  const loadCatalogs = useCallback(async () => {
-    if (profile?.rol !== "admin") {
-      const paymentMethodsData = await metodosPagoService.listActive();
-      setPlantillas([]);
-      setGuias([]);
+  const loadVagosCatalog = useCallback(async () => {
+    if (!isAdmin) {
       setVagos([]);
-      setMetodosPagoCatalog(paymentMethodsData);
       return;
     }
-    const [plantillasData, guiasData, vagosData] = await Promise.all([
-      plantillasService.listPage({ pageSize: 200 }),
-      guiasService.list(),
-      vagosService.listPage({ pageSize: 200 }),
-    ]);
-    setPlantillas(plantillasData.items.filter((item) => item.activa));
-    setGuias(guiasData);
+    const vagosData = await vagosService.listPage({ pageSize: 200 });
     setVagos(vagosData.items.filter((item) => item.activo));
-    const paymentMethodsData = await metodosPagoService.listActive();
-    setMetodosPagoCatalog(paymentMethodsData);
-  }, [profile?.rol]);
+  }, [isAdmin]);
 
   const loadToursPage = useCallback(async (cursor?: QueryDocumentSnapshot<DocumentData>) => {
     const result = await toursService.listPage({
-      guiaId: profile?.rol === "guia" ? profile.guiaId : undefined,
+      guiaId: restrictsAssignedTours ? profile?.guiaId : undefined,
       pageSize: TOURS_PAGE_SIZE,
       cursor,
       viewerRole: profile?.rol,
     });
     return result;
-  }, [profile]);
+  }, [profile, restrictsAssignedTours]);
 
   const reloadTours = useCallback(async () => {
     const result = await loadToursPage();
@@ -189,16 +193,24 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     const timer = window.setTimeout(() => {
       void (async () => {
         try {
+          setIsLoadingTours(true);
           setErrorMessage(null);
-          await loadCatalogs();
+          await loadVagosCatalog();
           await reloadTours();
         } catch (error) {
           setErrorMessage(toServiceErrorMessage(error));
+        } finally {
+          setIsLoadingTours(false);
         }
       })();
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [loadCatalogs, reloadTours]);
+  }, [loadVagosCatalog, reloadTours]);
+
+  const catalogErrorMessage =
+    plantillasQuery.error || guiasQuery.error || metodosPagoQuery.error
+      ? toServiceErrorMessage(plantillasQuery.error ?? guiasQuery.error ?? metodosPagoQuery.error)
+      : null;
 
   useEffect(() => {
     if (!selectedTourId) {
@@ -212,43 +224,35 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
 
   const createInscripcionConPagoInicial = async (
     payload: CreateInscripcionConPagoPayload,
-  ): Promise<boolean> => {
+  ): Promise<SubmitResult> => {
     if (!selectedTourId) {
-      setErrorMessage("Seleccioná un tour antes de inscribir.");
-      return false;
+      return submitFailure("Seleccioná un tour antes de inscribir.");
     }
     if (isSubmittingInscripcion) {
-      return false;
+      return submitFailure("Ya hay una operación en curso.");
     }
     if (!payload.vago?.id) {
-      setErrorMessage("Buscá y seleccioná un vago para inscribir.");
-      return false;
+      return submitFailure("Buscá y seleccioná un vago para inscribir.");
     }
     if (!Number.isFinite(payload.montoTotal) || payload.montoTotal <= 0) {
-      setErrorMessage("El monto acordado debe ser mayor a 0.");
-      return false;
+      return submitFailure("El monto acordado debe ser mayor a 0.");
     }
     const anticipo = payload.pagoInicial?.monto ?? 0;
     if (anticipo < 0) {
-      setErrorMessage("El monto del anticipo no puede ser negativo.");
-      return false;
+      return submitFailure("El monto del anticipo no puede ser negativo.");
     }
     if (anticipo > payload.montoTotal) {
-      setErrorMessage("El anticipo no puede ser mayor al monto acordado.");
-      return false;
+      return submitFailure("El anticipo no puede ser mayor al monto acordado.");
     }
     if (anticipo > 0 && !payload.pagoInicial?.metodoPagoId) {
-      setErrorMessage("Seleccioná un método de pago para el anticipo.");
-      return false;
+      return submitFailure("Seleccioná un método de pago para el anticipo.");
     }
     const selectedTour = tours.find((item) => item.id === selectedTourId);
     if (!selectedTour) {
-      setErrorMessage("No se encontró el tour seleccionado.");
-      return false;
+      return submitFailure("No se encontró el tour seleccionado.");
     }
     try {
       setIsSubmittingInscripcion(true);
-      setErrorMessage(null);
       const newInscripcionId = await inscripcionesService.createForTour(
         selectedTourId,
         payload.vago,
@@ -271,43 +275,37 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
         });
       }
       await loadDetailData(selectedTourId);
-      return true;
+      void invalidateOperationalQueries();
+      return SUBMIT_OK;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     } finally {
       setIsSubmittingInscripcion(false);
     }
   };
 
-  const createPago = async (payload: CreatePagoPayload): Promise<boolean> => {
+  const createPago = async (payload: CreatePagoPayload): Promise<SubmitResult> => {
     if (!selectedTourId) {
-      setErrorMessage("Seleccioná un tour antes de registrar un pago.");
-      return false;
+      return submitFailure("Seleccioná un tour antes de registrar un pago.");
     }
     if (isSubmittingPago) {
-      return false;
+      return submitFailure("Ya hay una operación en curso.");
     }
     if (!payload.inscripcionId) {
-      setErrorMessage("Seleccioná una inscripción válida.");
-      return false;
+      return submitFailure("Seleccioná una inscripción válida.");
     }
     if (!Number.isFinite(payload.monto) || payload.monto <= 0) {
-      setErrorMessage("El monto del pago debe ser mayor a 0.");
-      return false;
+      return submitFailure("El monto del pago debe ser mayor a 0.");
     }
     if (!payload.metodoPagoId) {
-      setErrorMessage("Seleccioná un método de pago.");
-      return false;
+      return submitFailure("Seleccioná un método de pago.");
     }
     const inscripcion = inscripciones.find((item) => item.id === payload.inscripcionId);
     if (!inscripcion) {
-      setErrorMessage("No se encontró la inscripción seleccionada.");
-      return false;
+      return submitFailure("No se encontró la inscripción seleccionada.");
     }
     try {
       setIsSubmittingPago(true);
-      setErrorMessage(null);
       await pagosService.create({
         inscripcionId: inscripcion.id,
         tourId: selectedTourId,
@@ -322,31 +320,28 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
         notas: payload.notas,
       });
       await loadDetailData(selectedTourId);
-      return true;
+      void invalidateOperationalQueries();
+      return SUBMIT_OK;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     } finally {
       setIsSubmittingPago(false);
     }
   };
 
-  const createDevolucion = async (payload: CreateDevolucionPayload): Promise<boolean> => {
+  const createDevolucion = async (payload: CreateDevolucionPayload): Promise<SubmitResult> => {
     if (!selectedTourId) {
-      setErrorMessage("Seleccioná un tour antes de registrar una devolución.");
-      return false;
+      return submitFailure("Seleccioná un tour antes de registrar una devolución.");
     }
     if (isSubmittingDevolucion) {
-      return false;
+      return submitFailure("Ya hay una operación en curso.");
     }
     const inscripcion = inscripciones.find((item) => item.id === payload.inscripcionId);
     if (!inscripcion) {
-      setErrorMessage("No se encontró la inscripción seleccionada.");
-      return false;
+      return submitFailure("No se encontró la inscripción seleccionada.");
     }
     try {
       setIsSubmittingDevolucion(true);
-      setErrorMessage(null);
       await devolucionesService.create({
         inscripcionId: inscripcion.id,
         tourId: selectedTourId,
@@ -363,31 +358,30 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
         comprobantes: payload.comprobantes,
       });
       await loadDetailData(selectedTourId);
-      return true;
+      void invalidateOperationalQueries();
+      return SUBMIT_OK;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     } finally {
       setIsSubmittingDevolucion(false);
     }
   };
 
-  const updateMontoAcordado = async (inscripcionId: string, nuevoMonto: number): Promise<boolean> => {
+  const updateMontoAcordado = async (inscripcionId: string, nuevoMonto: number): Promise<SubmitResult> => {
     if (!selectedTourId || !profile || isSubmittingMonto) {
-      return false;
+      return submitFailure("No fue posible actualizar el monto en este momento.");
     }
     try {
       setIsSubmittingMonto(true);
-      setErrorMessage(null);
       await inscripcionesService.updateMontoAcordado(selectedTourId, inscripcionId, nuevoMonto, {
         usuarioId: profile.id,
         usuarioEmail: profile.email,
       });
       await loadDetailData(selectedTourId);
-      return true;
+      void invalidateOperationalQueries();
+      return SUBMIT_OK;
     } catch (error) {
-      setErrorMessage(toServiceErrorMessage(error));
-      return false;
+      return submitFailure(toServiceErrorMessage(error));
     } finally {
       setIsSubmittingMonto(false);
     }
@@ -399,6 +393,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
       setErrorMessage(null);
       await inscripcionesService.cancelInscripcion(selectedTourId, inscripcionId);
       await loadDetailData(selectedTourId);
+      void invalidateOperationalQueries();
       return true;
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
@@ -416,7 +411,8 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     devoluciones,
     metodosPagoCatalog,
     selectedTourId,
-    errorMessage,
+    errorMessage: errorMessage ?? catalogErrorMessage,
+    isLoadingTours,
     hasMoreTours,
     isLoadingMoreTours,
     isSubmittingInscripcion,

@@ -1,6 +1,6 @@
 import { httpsCallable } from "firebase/functions";
 import { FirebaseError } from "firebase/app";
-import { functions } from "./firebase";
+import { getFirebaseFunctions } from "./firebase";
 import { ServiceError } from "./serviceErrors";
 
 export interface RegistroLinkResumen {
@@ -106,7 +106,7 @@ export function urlRegistroPublico(token: string): string {
 export const registroLinkService = {
   async crear(tourId: string): Promise<{ token: string; expiraEnIso: string; advertenciaCupo: boolean; url: string }> {
     try {
-      const callable = httpsCallable(functions, "crearLinkRegistro");
+      const callable = httpsCallable(getFirebaseFunctions(), "crearLinkRegistro");
       const result = await callable({ tourId });
       const data = result.data as { token: string; expiraEnIso: string; advertenciaCupo: boolean };
       return { ...data, url: urlRegistroPublico(data.token) };
@@ -117,7 +117,7 @@ export const registroLinkService = {
 
   async listar(tourId: string): Promise<RegistroLinkResumen[]> {
     try {
-      const callable = httpsCallable(functions, "listarLinksRegistro");
+      const callable = httpsCallable(getFirebaseFunctions(), "listarLinksRegistro");
       const result = await callable({ tourId });
       return (result.data as { links: RegistroLinkResumen[] }).links;
     } catch (error) {
@@ -127,7 +127,7 @@ export const registroLinkService = {
 
   async revocar(token: string): Promise<void> {
     try {
-      const callable = httpsCallable(functions, "revocarLinkRegistro");
+      const callable = httpsCallable(getFirebaseFunctions(), "revocarLinkRegistro");
       await callable({ token });
     } catch (error) {
       aRegistroError(error);
@@ -136,7 +136,7 @@ export const registroLinkService = {
 
   async consultar(token: string): Promise<ConsultaLinkRegistro> {
     try {
-      const callable = httpsCallable(functions, "consultarLinkRegistro");
+      const callable = httpsCallable(getFirebaseFunctions(), "consultarLinkRegistro");
       const result = await callable({ token });
       return result.data as ConsultaLinkRegistro;
     } catch (error) {
@@ -146,7 +146,7 @@ export const registroLinkService = {
 
   async resolver(token: string, identificador: string, identificadorSecundario?: string): Promise<ResolucionIdentidad> {
     try {
-      const callable = httpsCallable(functions, "resolverIdentidadRegistro");
+      const callable = httpsCallable(getFirebaseFunctions(), "resolverIdentidadRegistro");
       const result = await callable({ token, identificador, identificadorSecundario });
       return result.data as ResolucionIdentidad;
     } catch (error) {
@@ -162,7 +162,7 @@ export const registroLinkService = {
     datos: DatosRegistroPublico;
   }): Promise<void> {
     try {
-      const callable = httpsCallable(functions, "completarRegistroLink");
+      const callable = httpsCallable(getFirebaseFunctions(), "completarRegistroLink");
       await callable(input);
     } catch (error) {
       aRegistroError(error);

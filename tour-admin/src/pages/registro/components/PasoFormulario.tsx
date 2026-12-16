@@ -153,7 +153,9 @@ export function PasoFormulario({
       }}
     >
       <div className="space-y-1">
-        <h2 className="font-heading text-lg text-content">{isCompletingProfile ? "Solo nos faltan unos datos" : "Contanos sobre vos"}</h2>
+        <h2 className="font-heading text-lg text-content outline-none" data-registro-step-heading tabIndex={-1}>
+          {isCompletingProfile ? "Solo nos faltan unos datos" : "Contanos sobre vos"}
+        </h2>
         <p className="text-sm text-content-secondary">
           Los campos con <span aria-hidden="true" className="text-signal-danger">*</span>
           <span className="sr-only">asterisco</span> son obligatorios. El resto podés dejarlo en blanco.

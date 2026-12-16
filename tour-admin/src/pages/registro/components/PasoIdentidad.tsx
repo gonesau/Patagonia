@@ -35,7 +35,7 @@ export function PasoIdentidad({
       }}
     >
       <div className="space-y-1">
-        <h2 className="font-heading text-lg text-content">
+        <h2 className="font-heading text-lg text-content outline-none" data-registro-step-heading tabIndex={-1}>
           {needsSecondData ? "Necesitamos un dato más" : "Empecemos por encontrarte"}
         </h2>
         <p className="text-sm text-content-secondary">
@@ -45,19 +45,23 @@ export function PasoIdentidad({
         </p>
       </div>
       <Input
-        autoComplete="username"
+        autoComplete="off"
         autoFocus
         error={identificadorError}
         hint="Por ejemplo 01234567-8, nombre@ejemplo.com o 7012-3456"
+        inputMode="text"
         isRequired
         label="Tu DUI, correo o WhatsApp"
+        name="identificador-registro"
         onChange={(event) => onIdentificadorChange(event.target.value)}
         value={identificador}
       />
       {needsSecondData ? (
         <Input
+          autoComplete="off"
           hint="Un dato distinto al anterior"
           label="Segundo dato: DUI o correo"
+          name="identificador-secundario"
           onChange={(event) => onSecundarioChange(event.target.value)}
           value={secundario}
         />

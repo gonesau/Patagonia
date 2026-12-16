@@ -1,10 +1,12 @@
 export { onInscripcionCreada } from "./triggers/onInscripcionCreada";
+export { onInscripcionEscrita } from "./triggers/onInscripcionEscrita";
 export { onUsuarioSistemaWrite } from "./triggers/onUsuarioSistemaWrite";
 export { recordatoriosscheduler } from "./scheduled/recordatoriosscheduler";
 export { crearCarpetaDrive } from "./http/crearCarpetaDrive";
 export { enviarLinkFotos } from "./http/enviarLinkFotos";
 export { enviarRecordatorioManual } from "./http/enviarRecordatorioManual";
 export { createSystemUser } from "./http/createSystemUser";
+export { saveRole, deleteRole, seedDefaultRoles } from "./http/rolesCallables";
 export { createBackup } from "./http/createBackup";
 export { listBackups } from "./http/listBackups";
 export { getBackupStatus } from "./http/getBackupStatus";

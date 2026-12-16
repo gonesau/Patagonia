@@ -16,8 +16,10 @@ import {
 } from "firebase/auth";
 import { auth, googleProvider, setupAuthPersistence } from "@/services/firebase";
 import { createSessionProfileDeps } from "@/services/authSessionService";
+import { rolesRepository } from "@/services/rolesRepository";
 import { usuariosSistemaService } from "@/services/usuariosSistemaService";
 import { SessionError, resolveSessionProfile, type AuthStatus } from "@/auth/authSession";
+import type { Role } from "@/domain/roles";
 import type { UsuarioSistema } from "@/types/usuario.types";
 import { AuthContext, type AuthContextValue } from "@/context/authContextValue";
 
@@ -25,6 +27,7 @@ interface SessionState {
   status: AuthStatus;
   firebaseUser: User | null;
   profile: UsuarioSistema | null;
+  roleDefinition: Role | null;
 }
 
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
@@ -35,16 +38,16 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   "auth/popup-closed-by-user":
     "Cerraste la ventana de Google antes de completar el inicio de sesión.",
   "auth/popup-blocked":
-    "El navegador bloqueó la ventana emergente de Google. Permite popups e inténtalo de nuevo.",
+    "El navegador bloqueó la ventana emergente de Google. Permití popups e intentá de nuevo.",
   "auth/cancelled-popup-request": "Se canceló una solicitud de inicio de sesión previa.",
   "auth/network-request-failed":
-    "Hubo un problema de red al contactar a Google. Verifica tu conexión.",
+    "Hubo un problema de red al contactar a Google. Verificá tu conexión.",
   "auth/web-storage-unsupported":
     "Tu navegador restringe el almacenamiento necesario para el login. Abre el enlace en Safari o Chrome.",
   "auth/operation-not-supported-in-this-environment":
     "Este navegador no soporta el método de inicio de sesión actual.",
   "auth/internal-error":
-    "No fue posible completar el inicio de sesión en este navegador. Intenta abrir el enlace en Safari o Chrome.",
+    "No fue posible completar el inicio de sesión en este navegador. Intentá abrir el enlace en Safari o Chrome.",
 };
 
 const EMBEDDED_BROWSER_REGEX = /(FBAN|FBAV|Instagram|Line|wv|WebView|Twitter|LinkedInApp)/i;
@@ -54,11 +57,21 @@ const SESSION_CHECK_INTERVAL_MS = 60 * 1000;
 const TOKEN_REFRESH_INTERVAL_MS = 30 * 60 * 1000;
 const SESSION_START_KEY = "patagonia.sessionStartedAt";
 const SESSION_NOTICE_KEY = "patagonia.sessionExpiredNotice";
-const SESSION_EXPIRED_MESSAGE = "Tu sesión expiró por seguridad. Inicia sesión nuevamente.";
-const GENERIC_PROFILE_ERROR_MESSAGE = "No fue posible cargar tu perfil. Inténtalo de nuevo.";
+const SESSION_EXPIRED_MESSAGE = "Tu sesión expiró por seguridad. Iniciá sesión de nuevo.";
+const GENERIC_PROFILE_ERROR_MESSAGE = "No fue posible cargar tu perfil. Intentá de nuevo.";
 
-const LOADING_SESSION: SessionState = { status: "loading", firebaseUser: null, profile: null };
-const SIGNED_OUT_SESSION: SessionState = { status: "unauthenticated", firebaseUser: null, profile: null };
+const LOADING_SESSION: SessionState = {
+  status: "loading",
+  firebaseUser: null,
+  profile: null,
+  roleDefinition: null,
+};
+const SIGNED_OUT_SESSION: SessionState = {
+  status: "unauthenticated",
+  firebaseUser: null,
+  profile: null,
+  roleDefinition: null,
+};
 
 function getSessionStart(): number | null {
   const raw = sessionStorage.getItem(SESSION_START_KEY);
@@ -116,7 +129,7 @@ function mapAuthErrorToMessage(error: unknown): string {
   if (error instanceof FirebaseError) {
     return AUTH_ERROR_MESSAGES[error.code] ?? `No fue posible iniciar sesión (${error.code}).`;
   }
-  return "No fue posible iniciar sesión. Inténtalo de nuevo.";
+  return "No fue posible iniciar sesión. Intentá de nuevo.";
 }
 
 function toSessionFailureMessage(error: unknown): string {
@@ -169,10 +182,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (isStale()) {
           return;
         }
+        let roleDefinition: Role | null = null;
+        try {
+          roleDefinition = await rolesRepository.getByIdWithFallback(profile.rol);
+        } catch (roleError) {
+          console.warn("[Auth] No fue posible cargar la definición del rol; se usa fallback legacy", {
+            roleId: profile.rol,
+            error: roleError,
+          });
+        }
+        if (isStale()) {
+          return;
+        }
         if (getSessionStart() === null) {
           setSessionStart(Date.now());
         }
-        setSession({ status: "authenticated", firebaseUser: currentUser, profile });
+        setSession({
+          status: "authenticated",
+          firebaseUser: currentUser,
+          profile,
+          roleDefinition,
+        });
         setErrorMessage(null);
         setIsSigningIn(false);
         void usuariosSistemaService.registerLastAccess(currentUser.uid).catch(() => undefined);
@@ -269,7 +299,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           setErrorMessage(
             redirectError instanceof Error
               ? redirectError.message
-              : "No fue posible redirigir a Google. Inténtalo de nuevo.",
+              : "No fue posible redirigir a Google. Intentá de nuevo.",
           );
           setIsSigningIn(false);
           return;
@@ -292,7 +322,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       firebaseUser,
       profile,
       role: profile?.rol ?? null,
+      roleDefinition: session.roleDefinition,
       isLoading: session.status === "loading" || isSigningIn,
+      isSigningIn,
       errorMessage,
       isEmbeddedBrowser,
       signInWithGoogle,
@@ -305,6 +337,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isSigningIn,
       logout,
       profile,
+      session.roleDefinition,
       session.status,
       signInWithGoogle,
     ],

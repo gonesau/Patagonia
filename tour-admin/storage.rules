@@ -1,24 +1,62 @@
 rules_version = '2';
 service firebase.storage {
   match /b/{bucket}/o {
-    function isAdmin() {
-      return request.auth != null && request.auth.token.rol == 'admin';
+    function isAuth() {
+      return request.auth != null;
+    }
+
+    function userDoc() {
+      return firestore.get(/databases/(default)/documents/usuarios_sistema/$(request.auth.uid));
+    }
+
+    function isActiveUser() {
+      return isAuth() && userDoc().data.activo == true;
+    }
+
+    function roleId() {
+      return userDoc().data.rol;
+    }
+
+    function roleDoc() {
+      return firestore.get(/databases/(default)/documents/roles/$(roleId()));
+    }
+
+    function hasRoleDoc() {
+      return isActiveUser()
+        && roleId() is string
+        && firestore.exists(/databases/(default)/documents/roles/$(roleId()));
+    }
+
+    function hasPerm(resource, action) {
+      return hasRoleDoc()
+        && roleDoc().data.activo != false
+        && roleDoc().data.permisos[resource][action] == true
+        && (action == 'view' || roleDoc().data.permisos[resource].view == true);
+    }
+
+    function legacyAdmin() {
+      return isActiveUser() && roleId() == 'admin'
+        && !firestore.exists(/databases/(default)/documents/roles/$(roleId()));
     }
 
     match /comprobantes/{tourId}/{fileName} {
-      allow read, write: if isAdmin();
+      allow read: if hasPerm('tours', 'view') || legacyAdmin();
+      allow write: if hasPerm('tours', 'update') || legacyAdmin();
     }
 
     match /guias/{guiaId}/documentos/{fileName} {
-      allow read, write: if isAdmin();
+      allow read: if hasPerm('guias', 'view') || legacyAdmin();
+      allow write: if hasPerm('guias', 'update') || legacyAdmin();
     }
 
     match /configuracion/{fileName} {
-      allow read, write: if isAdmin();
+      allow read: if hasPerm('configuracion', 'view') || legacyAdmin();
+      allow write: if hasPerm('configuracion', 'update') || legacyAdmin();
     }
 
     match /backups/{backupId}/{fileName=**} {
-      allow read, write: if isAdmin();
+      allow read: if hasPerm('backup', 'view') || legacyAdmin();
+      allow write: if hasPerm('backup', 'create') || legacyAdmin();
     }
   }
 }

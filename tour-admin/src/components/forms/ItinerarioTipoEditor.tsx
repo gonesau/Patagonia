@@ -14,7 +14,7 @@ interface ItinerarioTipoEditorProps {
 }
 
 const inputClassName =
-  "rounded-md border border-border bg-white px-3 py-2 text-sm outline-none ring-primary focus:ring-2";
+  "rounded-md border border-separator bg-card px-3 py-2 text-sm outline-none ring-accent focus:ring-2";
 
 export function ItinerarioTipoEditor({
   control,
@@ -41,15 +41,15 @@ export function ItinerarioTipoEditor({
 
   return (
     <div className="flex flex-col gap-2 text-sm md:col-span-2">
-      <span className="font-medium text-textDark">Itinerario tipo</span>
+      <span className="font-medium text-content">Itinerario tipo</span>
 
       {legacyText ? (
-        <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-sm text-textDark">
-          <p className="mb-2 font-medium text-amber-900">
+        <div className="rounded-md border border-signal-warning-fill/50 bg-signal-warning-fill/10 p-3 text-sm text-content">
+          <p className="mb-2 font-medium text-signal-warning">
             Este itinerario usa formato anterior. El texto original se conserva hasta que agregues actividades en el
             nuevo formato.
           </p>
-          <p className="whitespace-pre-wrap rounded-md border border-amber-200 bg-white px-3 py-2 text-neutral">
+          <p className="whitespace-pre-wrap rounded-md border border-signal-warning-fill/40 bg-card px-3 py-2 text-content-secondary">
             {legacyText}
           </p>
         </div>
@@ -81,19 +81,19 @@ export function ItinerarioTipoEditor({
               type="button"
               variant="ghost"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 aria-hidden="true" size={16} strokeWidth={1.8} />
             </Button>
           </div>
         ))}
       </div>
 
       <Button className="w-fit" disabled={disabled} onClick={handleAddRow} type="button" variant="ghost">
-        <Plus className="mr-1 h-4 w-4" />
+        <Plus aria-hidden="true" className="mr-1" size={16} strokeWidth={1.8} />
         Agregar actividad
       </Button>
 
       {errors?.itinerarioTipo?.message ? (
-        <span className="text-danger">{String(errors.itinerarioTipo.message)}</span>
+        <span className="text-signal-danger">{String(errors.itinerarioTipo.message)}</span>
       ) : null}
     </div>
   );

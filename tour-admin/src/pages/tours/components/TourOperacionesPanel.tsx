@@ -3,6 +3,8 @@ import { ExternalLink, FolderPlus, ImageIcon, Mail } from "lucide-react";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
+import { Textarea } from "@/components/ui/Textarea";
+import { notify } from "@/services/notify";
 import { notificacionesService } from "@/services/notificacionesService";
 import { notificacionesFirestoreService } from "@/services/notificacionesFirestoreService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
@@ -51,6 +53,7 @@ export function TourOperacionesPanel({
       const result = await notificacionesService.createDriveFolder(tourId);
       onDriveFolderCreated(result.url);
       await onReloadTour();
+      notify.success("Carpeta de Drive creada.");
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
@@ -65,6 +68,7 @@ export function TourOperacionesPanel({
       await notificacionesService.sendManualReminder(tourId, reminderBody);
       setReminderOpen(false);
       await loadHistorial();
+      notify.success("Recordatorio enviado.");
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
@@ -79,6 +83,7 @@ export function TourOperacionesPanel({
       await notificacionesService.sendPhotosLink(tourId, photosBody);
       setPhotosOpen(false);
       await loadHistorial();
+      notify.success("Enlace de fotografías enviado.");
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
@@ -90,7 +95,7 @@ export function TourOperacionesPanel({
     <>
       <Card>
         <h3 className="mb-3 font-heading text-lg">Operaciones y comunicaciones</h3>
-        {errorMessage ? <p className="mb-2 text-sm text-danger">{errorMessage}</p> : null}
+        {errorMessage ? <p className="mb-2 text-sm text-signal-danger">{errorMessage}</p> : null}
         <div className="flex flex-wrap gap-2">
           <Button
             className="inline-flex items-center gap-2"
@@ -104,7 +109,7 @@ export function TourOperacionesPanel({
           </Button>
           {driveFolderUrl ? (
             <a
-              className="inline-flex items-center gap-1 text-sm font-semibold text-primary underline"
+              className="inline-flex items-center gap-1 text-sm font-semibold text-accent underline"
               href={driveFolderUrl}
               rel="noreferrer"
               target="_blank"
@@ -142,7 +147,7 @@ export function TourOperacionesPanel({
           </Button>
         </div>
         {historial.length > 0 ? (
-          <ul className="mt-3 max-h-40 overflow-y-auto text-xs text-neutral">
+          <ul className="mt-3 max-h-40 overflow-y-auto text-xs text-content-secondary">
             {historial.map((item) => (
               <li key={item.id}>
                 {item.tipo} — {item.estado}{" "}
@@ -154,15 +159,14 @@ export function TourOperacionesPanel({
       </Card>
 
       <Modal isOpen={reminderOpen} onClose={() => setReminderOpen(false)} size="md" title="Enviar recordatorio manual">
-        <label className="mb-2 flex flex-col gap-1 text-sm">
-          <span>Mensaje (HTML simple)</span>
-          <textarea
-            className="min-h-28 rounded-md border border-border px-3 py-2"
-            value={reminderBody}
-            onChange={(event) => setReminderBody(event.target.value)}
-          />
-        </label>
-        <div className="flex justify-end gap-2">
+        <Textarea
+          hint="Admite HTML simple: negritas, enlaces y saltos de línea."
+          label="Mensaje"
+          rows={5}
+          value={reminderBody}
+          onChange={(event) => setReminderBody(event.target.value)}
+        />
+        <div className="mt-3 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setReminderOpen(false)}>
             Cancelar
           </Button>
@@ -173,16 +177,9 @@ export function TourOperacionesPanel({
       </Modal>
 
       <Modal isOpen={photosOpen} onClose={() => setPhotosOpen(false)} size="md" title="Enviar enlace de fotografías">
-        <p className="mb-2 text-sm text-neutral">Se adjuntará el enlace de la carpeta Drive si existe.</p>
-        <label className="mb-2 flex flex-col gap-1 text-sm">
-          <span>Mensaje</span>
-          <textarea
-            className="min-h-24 rounded-md border border-border px-3 py-2"
-            value={photosBody}
-            onChange={(event) => setPhotosBody(event.target.value)}
-          />
-        </label>
-        <div className="flex justify-end gap-2">
+        <p className="mb-2 text-sm text-content-secondary">Se adjuntará el enlace de la carpeta Drive si existe.</p>
+        <Textarea label="Mensaje" rows={4} value={photosBody} onChange={(event) => setPhotosBody(event.target.value)} />
+        <div className="mt-3 flex justify-end gap-2">
           <Button type="button" variant="ghost" onClick={() => setPhotosOpen(false)}>
             Cancelar
           </Button>

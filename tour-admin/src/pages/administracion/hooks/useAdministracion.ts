@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  invalidateCatalogQueries,
+  invalidateGuiasQueries,
+} from "@/hooks/queries/invalidateEntityQueries";
 import type { CatalogItem } from "@/types/catalog.types";
 import type { CategoriaCompra } from "@/types/categoriaCompra.types";
 import type { EstadoGuia } from "@/types/estadoGuia.types";
@@ -10,6 +14,7 @@ import type { NivelExperiencia } from "@/types/nivelExperiencia.types";
 import type { RelacionEmergencia } from "@/types/relacionEmergencia.types";
 import type { Terreno } from "@/types/terreno.types";
 import type { TipoVehiculo } from "@/types/tipoVehiculo.types";
+import type { Role } from "@/domain/roles";
 import type { UserRole, UsuarioSistema } from "@/types/usuario.types";
 import { categoriasCompraService } from "@/services/categoriasCompraService";
 import { estadosGuiaService } from "@/services/estadosGuiaService";
@@ -18,6 +23,7 @@ import { guiasService } from "@/services/guiasService";
 import { metodosPagoService } from "@/services/metodosPagoService";
 import { nivelesExperienciaService } from "@/services/nivelesExperienciaService";
 import { relacionesEmergenciaService } from "@/services/relacionesEmergenciaService";
+import { rolesRepository } from "@/services/rolesRepository";
 import { softDeleteService, type SoftDeletableCollection } from "@/services/softDeleteService";
 import { terrenosService } from "@/services/terrenosService";
 import { tiposVehiculoService } from "@/services/tiposVehiculoService";
@@ -46,6 +52,7 @@ interface TerrenosCatalogState {
 interface AdministracionState {
   users: UsuarioSistema[];
   guias: Guia[];
+  roles: Role[];
   categoriasCompra: CatalogState<CategoriaCompra>;
   tiposVehiculo: CatalogState<TipoVehiculo>;
   relacionesEmergencia: CatalogState<RelacionEmergencia>;
@@ -79,6 +86,7 @@ export function useAdministracion(): AdministracionState {
   );
   const [users, setUsers] = useState<UsuarioSistema[]>([]);
   const [guias, setGuias] = useState<Guia[]>([]);
+  const [roles, setRoles] = useState<Role[]>([]);
   const [categoriasCompraItems, setCategoriasCompraItems] = useState<CategoriaCompra[]>([]);
   const [tiposVehiculoItems, setTiposVehiculoItems] = useState<TipoVehiculo[]>([]);
   const [relacionesEmergenciaItems, setRelacionesEmergenciaItems] = useState<RelacionEmergencia[]>([]);
@@ -93,6 +101,7 @@ export function useAdministracion(): AdministracionState {
     const [
       usersData,
       guiasData,
+      rolesData,
       categoriasCompraData,
       tiposVehiculoData,
       relacionesEmergenciaData,
@@ -102,7 +111,8 @@ export function useAdministracion(): AdministracionState {
       terrenosData,
     ] = await Promise.all([
       usuariosSistemaService.listAll(),
-      guiasService.list(),
+      guiasService.listPage({ pageSize: 200 }).then((page) => page.items),
+      rolesRepository.listAll(),
       categoriasCompraService.listVisible(),
       tiposVehiculoService.listVisible(),
       relacionesEmergenciaService.listVisible(),
@@ -113,6 +123,7 @@ export function useAdministracion(): AdministracionState {
     ]);
     setUsers(usersData);
     setGuias(guiasData);
+    setRoles(rolesData.filter((role) => role.activo));
     setCategoriasCompraItems(categoriasCompraData);
     setTiposVehiculoItems(tiposVehiculoData);
     setRelacionesEmergenciaItems(relacionesEmergenciaData);
@@ -142,6 +153,7 @@ export function useAdministracion(): AdministracionState {
       setErrorMessage(null);
       await callback();
       await reload();
+      await Promise.all([invalidateCatalogQueries(), invalidateGuiasQueries()]);
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
@@ -220,6 +232,7 @@ export function useAdministracion(): AdministracionState {
   return {
     users,
     guias,
+    roles,
     categoriasCompra: createCatalogState(
       categoriasCompraItems,
       "categoriasCompra",

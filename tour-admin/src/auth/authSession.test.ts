@@ -104,9 +104,11 @@ describe("decideProtectedRoute", () => {
   });
 
   it("deniega roles no permitidos y permite los válidos", () => {
-    expect(decideProtectedRoute("authenticated", "guia", ["admin"])).toBe("denied");
-    expect(decideProtectedRoute("authenticated", "admin", ["admin"])).toBe("allow");
+    expect(decideProtectedRoute("authenticated", "guia", { allowedRoles: ["admin"] })).toBe("denied");
+    expect(decideProtectedRoute("authenticated", "admin", { allowedRoles: ["admin"] })).toBe("allow");
     expect(decideProtectedRoute("authenticated", "operador")).toBe("allow");
+    expect(decideProtectedRoute("authenticated", "operador", { hasPermission: false })).toBe("denied");
+    expect(decideProtectedRoute("authenticated", "operador", { hasPermission: true })).toBe("allow");
   });
 });
 

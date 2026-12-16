@@ -1,5 +1,9 @@
 import type { Config } from "tailwindcss";
 
+const SYSTEM_SANS_FALLBACK = ["-apple-system", "system-ui", "Segoe UI", "Roboto", "sans-serif"];
+const BODY_FONT_STACK = SYSTEM_SANS_FALLBACK;
+const HEADING_FONT_STACK = SYSTEM_SANS_FALLBACK;
+
 function token(name: string): string {
   return `rgb(var(--color-${name}) / <alpha-value>)`;
 }
@@ -9,10 +13,6 @@ export default {
   theme: {
     extend: {
       colors: {
-        dark: {
-          900: "#0e3832",
-          800: "#103f39",
-        },
         surface: token("surface"),
         card: token("card"),
         "card-muted": token("card-muted"),
@@ -28,23 +28,23 @@ export default {
         "signal-warning-fill": token("signal-warning-fill"),
         "signal-danger": token("signal-danger"),
         "signal-info": token("signal-info"),
-        primary: token("accent"),
         secondary: token("secondary"),
-        success: token("signal-success"),
-        warning: token("signal-warning"),
-        danger: token("signal-danger"),
-        neutral: token("content-secondary"),
-        border: token("separator"),
-        textLight: "#f0fafa",
-        textDark: token("content"),
+        sidebar: token("sidebar"),
+        "sidebar-hover": token("sidebar-hover"),
+        "on-sidebar": token("on-sidebar"),
       },
       fontFamily: {
-        heading: ["Sora", "Inter", "sans-serif"],
-        body: ["Inter", "sans-serif"],
-        mono: ["JetBrains Mono", "monospace"],
+        heading: HEADING_FONT_STACK,
+        body: BODY_FONT_STACK,
+        sans: BODY_FONT_STACK,
+        mono: ["ui-monospace", "SFMono-Regular", "Menlo", "Consolas", "monospace"],
+      },
+      fontSize: {
+        xs: ["0.9375rem", { lineHeight: "1.35" }],
+        sm: ["1rem", { lineHeight: "1.45" }],
       },
       boxShadow: {
-        soft: "0 4px 18px rgba(14, 56, 50, 0.08)",
+        soft: "0 4px 18px rgba(14, 56, 50, 0.12)",
       },
       keyframes: {
         fadeIn: {

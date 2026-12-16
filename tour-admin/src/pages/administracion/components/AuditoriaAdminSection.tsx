@@ -33,14 +33,14 @@ function AuditLogsPanel() {
 
   return (
     <Card>
-      <h2 className="mb-2 font-heading text-lg text-textDark">Registro de auditoría</h2>
-      <p className="mb-4 text-sm text-neutral">
+      <h2 className="mb-2 font-heading text-lg text-content">Registro de auditoría</h2>
+      <p className="mb-4 text-sm text-content-secondary">
         Últimas acciones registradas en el sistema (exportaciones, correos, cambios de configuración, etc.).
       </p>
-      {errorMessage ? <p className="mb-3 text-sm text-danger">{errorMessage}</p> : null}
-      {isLoading ? <p className="text-sm text-neutral">Cargando…</p> : null}
+      {errorMessage ? <p className="mb-3 text-sm text-signal-danger">{errorMessage}</p> : null}
+      {isLoading ? <p className="text-sm text-content-secondary">Cargando…</p> : null}
       {!isLoading && !entries.length ? (
-        <p className="text-sm text-neutral">No hay entradas registradas.</p>
+        <p className="text-sm text-content-secondary">No hay entradas registradas.</p>
       ) : null}
       {!isLoading && entries.length > 0 ? (
         <div className="max-h-[480px] overflow-y-auto">
@@ -59,7 +59,7 @@ function AuditLogsPanel() {
                 row.usuarioEmail,
                 row.accion,
                 row.entidad,
-                <span key={`id-${row.id}`} className="max-w-[140px] truncate font-mono text-xs text-neutral">
+                <span key={`id-${row.id}`} className="max-w-[140px] truncate font-mono text-xs text-content-secondary">
                   {row.entidadId}
                 </span>,
                 row.detalle ?? "—",
@@ -77,7 +77,7 @@ export function AuditoriaAdminSection() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-2 rounded-md border border-border bg-white p-2">
+      <div className="flex flex-wrap gap-2 rounded-md border border-separator bg-card p-2">
         {TAB_OPTIONS.map((tab) => {
           const isActive = tab.id === activeTab;
           return (
@@ -87,8 +87,8 @@ export function AuditoriaAdminSection() {
               onClick={() => setActiveTab(tab.id)}
               className={`rounded-md px-3 py-1.5 text-sm font-medium transition ${
                 isActive
-                  ? "bg-primary text-textLight"
-                  : "bg-transparent text-textDark hover:bg-primary/10"
+                  ? "bg-brand text-on-accent"
+                  : "bg-transparent text-content hover:bg-accent/10"
               }`}
             >
               {tab.label}

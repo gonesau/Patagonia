@@ -16,7 +16,7 @@ function toBackupError(error) {
     return new https_1.HttpsError("internal", "No fue posible crear la copia de seguridad.");
 }
 exports.createBackup = (0, https_1.onCall)({ timeoutSeconds: 540, memory: "512MiB" }, async (request) => {
-    (0, backupConfig_1.assertAdmin)(request);
+    await (0, backupConfig_1.assertAdmin)(request);
     const backupId = (0, backupConfig_1.formatBackupId)(new Date());
     const backupBucket = (0, backupConfig_1.getBackupBucketName)();
     const firestoreExportPath = `gs://${backupBucket}/backups/${backupId}/firestore`;
