@@ -4,6 +4,7 @@ import {
   consultarLinkRegistro,
   crearLinkRegistro,
   montoAcordadoInicial,
+  registrarPreferenciaPago,
   resolverIdentidadRegistro,
   type InscripcionActivaDoc,
   type RegistroLinkDoc,
@@ -35,21 +36,28 @@ function tourBase(): TourRegistroDoc {
   };
 }
 
-function repoMemoria(seed?: { vagos?: VagoRegistroDoc[]; inscripciones?: InscripcionActivaDoc[] }): RegistroRepositorio & {
+function repoMemoria(seed?: {
+  vagos?: VagoRegistroDoc[];
+  inscripciones?: InscripcionActivaDoc[];
+  tour?: Partial<TourRegistroDoc>;
+}): RegistroRepositorio & {
   links: RegistroLinkDoc[];
+  preferencias: string[];
   creados: number;
 } {
   const links: RegistroLinkDoc[] = [];
+  const preferencias: string[] = [];
   const vagos = seed?.vagos ?? [];
   const inscripciones = seed?.inscripciones ?? [];
   let creados = 0;
   return {
     links,
+    preferencias,
     get creados() {
       return creados;
     },
     async obtenerTour() {
-      return tourBase();
+      return { ...tourBase(), ...seed?.tour };
     },
     async crearLink(doc) {
       links.push(doc);
@@ -80,6 +88,15 @@ function repoMemoria(seed?: { vagos?: VagoRegistroDoc[]; inscripciones?: Inscrip
     async listarInscripciones() {
       return inscripciones;
     },
+    async obtenerDatosPago() {
+      return {
+        cuentas: [{ banco: "Agrícola", titular: "Patagonia", tipoCuenta: "ahorro", numeroCuenta: "123456" }],
+        instruccionesEfectivo: "Pagá en oficina",
+      };
+    },
+    async guardarPreferenciaPago(input) {
+      preferencias.push(input.metodo);
+    },
     async ejecutarCompletar(input) {
       const link = links.find((item) => item.token === input.token);
       if (!link || link.estado !== "pendiente") {
@@ -89,6 +106,7 @@ function repoMemoria(seed?: { vagos?: VagoRegistroDoc[]; inscripciones?: Inscrip
       creados += input.plan.tipo === "crear_e_inscribir" ? 1 : 0;
       const vagoId = input.plan.tipo === "inscribir_existente" ? input.plan.vagoId : "nuevo";
       link.vagoId = vagoId;
+      link.inscripcionId = "ins-1";
       return { vagoId, inscripcionId: "ins-1" };
     },
   };
@@ -149,7 +167,7 @@ describe("registroLinkCore", () => {
       datos: { nombre: "Ana", apellido: "Lopez", telefono: "70002222" },
       ahora,
     });
-    expect(ok).toEqual({ ok: true });
+    expect(ok).toMatchObject({ ok: true, opcionesPago: { cuentas: [{ banco: "Agrícola" }] } });
     const replay = await completarRegistroLink({
       repo,
       token: creado.token,
@@ -179,5 +197,56 @@ describe("registroLinkCore", () => {
     });
     expect(resultado).toMatchObject({ ok: false, codigo: "SIN_CUPO" });
     expect(repo.links[0]?.estado).toBe("pendiente");
+  });
+});
+
+describe("opciones de pago en el registro", () => {
+  async function registrar(repo: ReturnType<typeof repoMemoria>) {
+    const creado = await crearLinkRegistro({ repo, tourId: "tour-1", creadoPor: "admin", ahora });
+    await completarRegistroLink({
+      repo,
+      token: creado.token,
+      identificador: "70002222",
+      decision: "crear",
+      datos: { nombre: "Ana", apellido: "Lopez", telefono: "70002222" },
+      ahora,
+    });
+    return creado.token;
+  }
+
+  it("un link usado devuelve yaInscrito con las opciones de pago", async () => {
+    const repo = repoMemoria({ tour: { precioVenta: 30, linkPagoWompi: "https://checkout.wompi.sv/l/x" } });
+    const token = await registrar(repo);
+    const consulta = await consultarLinkRegistro({ repo, token, ahora });
+    expect(consulta).toMatchObject({
+      usable: false,
+      yaInscrito: true,
+      opcionesPago: { montoTotal: 30, linkPagoWompi: "https://checkout.wompi.sv/l/x" },
+    });
+  });
+
+  it("un link usado de un tour cancelado no expone opciones de pago", async () => {
+    const repo = repoMemoria();
+    const token = await registrar(repo);
+    const cancelado = repoMemoria({ tour: { cancelado: true } });
+    cancelado.links.push(...repo.links);
+    const consulta = await consultarLinkRegistro({ repo: cancelado, token, ahora });
+    expect(consulta).toMatchObject({ usable: false });
+    expect(consulta).not.toHaveProperty("opcionesPago");
+  });
+
+  it("guarda la preferencia solo con el link usado y un método válido", async () => {
+    const repo = repoMemoria();
+    const creado = await crearLinkRegistro({ repo, tourId: "tour-1", creadoPor: "admin", ahora });
+    await expect(registrarPreferenciaPago({ repo, token: creado.token, metodo: "tarjeta" })).rejects.toMatchObject({
+      codigo: "DATOS_INVALIDOS",
+    });
+    const usado = repoMemoria();
+    const tokenUsado = await registrar(usado);
+    await registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "transferencia" });
+    expect(usado.preferencias).toEqual(["transferencia"]);
+    await expect(registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "bitcoin" })).rejects.toMatchObject({
+      codigo: "DATOS_INVALIDOS",
+    });
   });
 });

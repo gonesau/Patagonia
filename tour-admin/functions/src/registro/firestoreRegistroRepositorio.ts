@@ -1,6 +1,7 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "../shared/firebaseAdmin.js";
 import { camposConsultaIdentidad, type IdentificadorParseado } from "../domain/registroIdentidad.js";
+import type { CuentaBancariaPublica } from "../domain/opcionesPago.js";
 import type {
   CrearVagoInput,
   InscripcionActivaDoc,
@@ -12,6 +13,17 @@ import type {
 import { montoAcordadoInicial } from "./registroLinkCore.js";
 
 const links = () => adminDb.collection("registro_links");
+const MAX_CUENTAS_PUBLICAS = 10;
+
+function aCuentaPublica(data: FirebaseFirestore.DocumentData): CuentaBancariaPublica[] {
+  const banco = texto(data.banco);
+  const titular = texto(data.titular);
+  const numeroCuenta = texto(data.numeroCuenta);
+  if (!banco || !titular || !numeroCuenta) {
+    return [];
+  }
+  return [{ banco, titular, numeroCuenta, tipoCuenta: data.tipoCuenta === "corriente" ? "corriente" : "ahorro" }];
+}
 
 function asDate(value: unknown): Date | null {
   if (value instanceof Timestamp) {
@@ -83,7 +95,28 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
       cupoMaximo: Number(data.cupoMaximo ?? 0),
       cancelado: data.cancelado === true,
       precioVenta: montoAcordadoInicial(data.precioVenta),
+      linkPagoWompi: texto(data.linkPagoWompi),
     } satisfies TourRegistroDoc;
+  },
+
+  async obtenerDatosPago() {
+    const [cuentasSnap, configSnap] = await Promise.all([
+      adminDb.collection("cuentasBancarias").where("activo", "==", true).orderBy("banco").limit(MAX_CUENTAS_PUBLICAS).get(),
+      adminDb.collection("configuracion_pagos").doc("general").get(),
+    ]);
+    return {
+      cuentas: cuentasSnap.docs.flatMap((item) => aCuentaPublica(item.data())),
+      instruccionesEfectivo: texto(configSnap.data()?.instruccionesEfectivo),
+    };
+  },
+
+  async guardarPreferenciaPago(input) {
+    await adminDb
+      .collection("tours")
+      .doc(input.tourId)
+      .collection("inscripciones")
+      .doc(input.inscripcionId)
+      .update({ metodoPagoPreferido: input.metodo, metodoPagoPreferidoEn: FieldValue.serverTimestamp() });
   },
 
   async crearLink(doc) {

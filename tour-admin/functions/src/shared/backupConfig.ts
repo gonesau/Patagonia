@@ -1,6 +1,8 @@
 import { getStorage } from "firebase-admin/storage";
 import { CallableRequest, HttpsError } from "firebase-functions/v2/https";
 import type { firestore_v1 } from "googleapis";
+import { assertActiveUserWithPermission } from "./authorization";
+import type { PermissionAction } from "./defaultRoles";
 
 type FirestoreAdmin = firestore_v1.Firestore;
 
@@ -28,9 +30,48 @@ export async function getFirestoreAdmin(): Promise<FirestoreAdmin> {
   return firestoreAdminPromise;
 }
 
+export const RESTORE_EXCLUDED_COLLECTION_IDS: readonly string[] = ["usuarios_sistema", "roles", "registro_links"];
+
+const KNOWN_COLLECTION_IDS: readonly string[] = [
+  "vagos",
+  "tour_plantillas",
+  "tours",
+  "inscripciones",
+  "guias",
+  "documentos",
+  "transporte",
+  "compras",
+  "pagos",
+  "devoluciones",
+  "categoriasCompra",
+  "tiposVehiculo",
+  "relacionesEmergencia",
+  "metodosPago",
+  "estadosGuia",
+  "nivelesExperiencia",
+  "terrenos",
+  "cuentasBancarias",
+  "configuracion_pagos",
+  "notificaciones",
+  "configuracion",
+  "backups",
+  "auditoria",
+];
+
+export function buildRestorableCollectionIds(liveCollectionIds: readonly string[]): string[] {
+  const candidates = new Set<string>([...KNOWN_COLLECTION_IDS, ...liveCollectionIds]);
+  return [...candidates].filter((id) => !RESTORE_EXCLUDED_COLLECTION_IDS.includes(id));
+}
+
+export async function assertBackupPermission(
+  request: CallableRequest,
+  action: PermissionAction,
+): Promise<void> {
+  await assertActiveUserWithPermission(request, "backup", action);
+}
+
 export async function assertAdmin(request: CallableRequest): Promise<void> {
-  const { assertCallablePermission } = await import("./authorization.js");
-  await assertCallablePermission(request, "backup", "create");
+  await assertBackupPermission(request, "create");
 }
 
 export function getProjectId(): string {

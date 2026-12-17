@@ -1,16 +1,14 @@
 import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { assertActiveUserWithPermission } from "../shared/authorization";
+import { readPayload, readRequiredTourId } from "../shared/callableInput";
 import { getDriveClient } from "../shared/googleClients";
 import { adminDb } from "../shared/firebaseAdmin";
 
 export const crearCarpetaDrive = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-  }
-  const { tourId } = request.data as { tourId?: string };
-  if (!tourId) {
-    throw new HttpsError("invalid-argument", "tourId es obligatorio.");
-  }
+  const tourId = readRequiredTourId(readPayload(request.data));
+  const { uid } = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
+
   const tourRef = adminDb.collection("tours").doc(tourId);
   const tourSnapshot = await tourRef.get();
   if (!tourSnapshot.exists) {
@@ -31,6 +29,7 @@ export const crearCarpetaDrive = onCall(async (request) => {
   });
   const folderId = createdFolder.data.id;
   if (!folderId) {
+    logger.error("crearCarpetaDrive: Drive returned no folder id", { uid, tourId });
     throw new HttpsError("internal", "No fue posible crear la carpeta en Drive.");
   }
   await drive.permissions.create({
@@ -40,6 +39,6 @@ export const crearCarpetaDrive = onCall(async (request) => {
   const folderUrl = createdFolder.data.webViewLink ?? `https://drive.google.com/drive/folders/${folderId}`;
   await tourRef.update({ driveFolderId: folderId, driveFolderUrl: folderUrl });
 
-  logger.info("Solicitud crearCarpetaDrive", { userId: request.auth.uid });
+  logger.info("crearCarpetaDrive ok", { uid, tourId, folderId });
   return { url: folderUrl, folderId };
 });

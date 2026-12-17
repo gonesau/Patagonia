@@ -1,21 +1,29 @@
 import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { assertActiveUserWithPermission } from "../shared/authorization";
+import {
+  readOptionalInscripcionIds,
+  readOptionalText,
+  readPayload,
+  readRequiredTourId,
+} from "../shared/callableInput";
 import { adminDb } from "../shared/firebaseAdmin";
+import { sanitizeHtmlText } from "../shared/htmlEscape";
 import { sendEmail } from "../shared/emailService";
 import { emailsDeInscripciones } from "../shared/emailRecipients";
 
+const MAX_CUSTOM_MESSAGE_LENGTH = 2000;
+
 export const enviarRecordatorioManual = onCall(async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Debes iniciar sesión para ejecutar esta acción.");
-  }
-  const { tourId, mensajePersonalizado, inscripcionIds } = request.data as {
-    tourId?: string;
-    mensajePersonalizado?: string;
-    inscripcionIds?: string[];
-  };
-  if (!tourId || !mensajePersonalizado) {
+  const payload = readPayload(request.data);
+  const tourId = readRequiredTourId(payload);
+  const inscripcionIds = readOptionalInscripcionIds(payload);
+  const customMessage = readOptionalText(payload, "mensajePersonalizado", MAX_CUSTOM_MESSAGE_LENGTH);
+  if (!customMessage) {
     throw new HttpsError("invalid-argument", "tourId y mensajePersonalizado son obligatorios.");
   }
+  const { uid } = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
+
   const tourSnapshot = await adminDb.collection("tours").doc(tourId).get();
   const tour = tourSnapshot.data();
   if (!tour) {
@@ -27,17 +35,18 @@ export const enviarRecordatorioManual = onCall(async (request) => {
     .collection("inscripciones")
     .where("estado", "!=", "cancelado");
 
-  if (inscripcionIds && inscripcionIds.length > 0) {
+  if (inscripcionIds.length > 0) {
     query = query.where("__name__", "in", inscripcionIds);
   }
 
   const inscripciones = await query.get();
   const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
+  const htmlBody = `<p>${sanitizeHtmlText(customMessage)}</p>`;
   for (const email of destinatarios) {
     await sendEmail({
       to: email,
       subject: `Recordatorio manual - ${tour.nombre}`,
-      htmlBody: `<p>${mensajePersonalizado}</p>`,
+      htmlBody,
     });
   }
   await adminDb.collection("notificaciones").add({
@@ -49,9 +58,6 @@ export const enviarRecordatorioManual = onCall(async (request) => {
     enviadaEn: new Date(),
   });
 
-  logger.info("Solicitud enviarRecordatorioManual", {
-    userId: request.auth.uid,
-    payload: request.data,
-  });
+  logger.info("enviarRecordatorioManual ok", { uid, tourId, recipientCount: destinatarios.length });
   return { ok: true };
 });

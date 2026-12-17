@@ -19,6 +19,13 @@ import {
   type IdentificadorParseado,
   type TokenEstadoAlmacenado,
 } from "../domain/registroIdentidad.js";
+import {
+  construirOpcionesPago,
+  esMetodoPagoPreferido,
+  type DatosPagoAlmacenados,
+  type MetodoPagoPreferido,
+  type OpcionesPago,
+} from "../domain/opcionesPago.js";
 
 export interface RegistroLinkDoc {
   token: string;
@@ -39,6 +46,7 @@ export interface TourRegistroDoc {
   cupoMaximo: number;
   cancelado: boolean;
   precioVenta?: number;
+  linkPagoWompi?: string;
 }
 
 export function montoAcordadoInicial(precioVenta: unknown): number {
@@ -110,6 +118,8 @@ export interface RegistroRepositorio {
   revocarLink(token: string): Promise<void>;
   buscarCandidatos(identificador: IdentificadorParseado): Promise<VagoRegistroDoc[]>;
   listarInscripciones(tourId: string): Promise<InscripcionActivaDoc[]>;
+  obtenerDatosPago(): Promise<DatosPagoAlmacenados>;
+  guardarPreferenciaPago(input: { tourId: string; inscripcionId: string; metodo: MetodoPagoPreferido }): Promise<void>;
   ejecutarCompletar(input: {
     token: string;
     tourId: string;
@@ -227,6 +237,7 @@ export async function consultarLinkRegistro(input: {
   ahora: Date;
 }): Promise<
   | { usable: false; motivo: string }
+  | { usable: false; yaInscrito: true; motivo: string; tourNombre: string; fechaInicioIso: string; opcionesPago: OpcionesPago }
   | { usable: true; tourNombre: string; fechaInicioIso: string }
 > {
   const link = await input.repo.obtenerLink(input.token);
@@ -234,6 +245,9 @@ export async function consultarLinkRegistro(input: {
     return { usable: false, motivo: "Este enlace no es válido." };
   }
   const estado = evaluarToken({ estado: link.estado, expiraEn: link.expiraEn, ahora: input.ahora });
+  if (estado === "usado") {
+    return consultarLinkUsado(input.repo, link);
+  }
   if (estado !== "valido") {
     return { usable: false, motivo: mensajeTokenInvalido(estado) };
   }
@@ -246,6 +260,57 @@ export async function consultarLinkRegistro(input: {
     tourNombre: tour.nombre,
     fechaInicioIso: tour.fechaInicio.toISOString(),
   };
+}
+
+// La inscripción ya está confirmada: un fallo al leer datos de pago no debe invalidar el registro.
+async function datosPagoSeguros(repo: RegistroRepositorio): Promise<DatosPagoAlmacenados> {
+  try {
+    return await repo.obtenerDatosPago();
+  } catch (error) {
+    console.error("[registroLinkCore] No se pudieron leer los datos de pago", error);
+    return { cuentas: [] };
+  }
+}
+
+async function consultarLinkUsado(repo: RegistroRepositorio, link: RegistroLinkDoc) {
+  const motivoUsado = mensajeTokenInvalido("usado");
+  if (!link.inscripcionId) {
+    return { usable: false as const, motivo: motivoUsado };
+  }
+  const tour = await repo.obtenerTour(link.tourId);
+  if (!tour || tour.cancelado) {
+    return { usable: false as const, motivo: "Este tour fue cancelado. La administración te contactará." };
+  }
+  return {
+    usable: false as const,
+    yaInscrito: true as const,
+    motivo: motivoUsado,
+    tourNombre: tour.nombre,
+    fechaInicioIso: tour.fechaInicio.toISOString(),
+    opcionesPago: construirOpcionesPago({ tour, datos: await datosPagoSeguros(repo) }),
+  };
+}
+
+export async function registrarPreferenciaPago(input: {
+  repo: RegistroRepositorio;
+  token: string;
+  metodo: unknown;
+}): Promise<void> {
+  if (!esMetodoPagoPreferido(input.metodo)) {
+    throw new RegistroNegocioError("DATOS_INVALIDOS", "El método de pago no es válido.");
+  }
+  const link = await input.repo.obtenerLink(input.token);
+  if (!link) {
+    throw new RegistroNegocioError("TOKEN_INVALIDO", "Este enlace no es válido.");
+  }
+  if (link.estado !== "usado" || !link.inscripcionId) {
+    throw new RegistroNegocioError("DATOS_INVALIDOS", "Primero debes completar tu inscripción.");
+  }
+  await input.repo.guardarPreferenciaPago({
+    tourId: link.tourId,
+    inscripcionId: link.inscripcionId,
+    metodo: input.metodo,
+  });
 }
 
 async function candidatosDe(
@@ -313,7 +378,9 @@ export async function completarRegistroLink(input: {
   decision: DecisionRegistro;
   datos: DatosAltaPublica;
   ahora: Date;
-}): Promise<{ ok: true } | { ok: false; codigo: CodigoRegistro; mensaje: string; previewNombre?: string }> {
+}): Promise<
+  { ok: true; opcionesPago: OpcionesPago } | { ok: false; codigo: CodigoRegistro; mensaje: string; previewNombre?: string }
+> {
   const link = await input.repo.obtenerLink(input.token);
   const tokenEstado = link
     ? evaluarToken({ estado: link.estado, expiraEn: link.expiraEn, ahora: input.ahora })
@@ -362,7 +429,7 @@ export async function completarRegistroLink(input: {
     plan,
     crearVago,
   });
-  return { ok: true };
+  return { ok: true, opcionesPago: construirOpcionesPago({ tour, datos: await datosPagoSeguros(input.repo) }) };
 }
 
 export function resumenLink(link: RegistroLinkDoc, ahora: Date): {

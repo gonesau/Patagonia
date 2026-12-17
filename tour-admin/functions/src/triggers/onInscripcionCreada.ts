@@ -4,6 +4,29 @@ import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
 import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
 import { debeOmitirConfirmacionEmail } from "../domain/registroIdentidad";
+import { construirOpcionesPago } from "../domain/opcionesPago";
+import { construirBloquePagoHtml } from "../domain/opcionesPagoEmail";
+import { firestoreRegistroRepositorio } from "../registro/firestoreRegistroRepositorio";
+
+const BLOQUE_PAGO_GENERICO = "<p><strong>Pago:</strong> la administración te contactará para coordinar el pago.</p>";
+
+async function construirBloquePagoSeguro(tour: FirebaseFirestore.DocumentData): Promise<string> {
+  try {
+    const datos = await firestoreRegistroRepositorio.obtenerDatosPago();
+    const opciones = construirOpcionesPago({
+      tour: {
+        nombre: String(tour.nombre ?? "Tour"),
+        precioVenta: Number(tour.precioVenta),
+        linkPagoWompi: typeof tour.linkPagoWompi === "string" ? tour.linkPagoWompi : undefined,
+      },
+      datos,
+    });
+    return construirBloquePagoHtml(opciones);
+  } catch (error) {
+    logger.error("No se pudieron cargar las opciones de pago para el correo", { error });
+    return BLOQUE_PAGO_GENERICO;
+  }
+}
 
 export const onInscripcionCreada = onDocumentCreated(
   "tours/{tourId}/inscripciones/{inscripcionId}",
@@ -59,7 +82,7 @@ export const onInscripcionCreada = onDocumentCreated(
       aviso.incluirMonto
         ? `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`
         : `<p>El monto se confirmará con administración.</p>`,
-      `<p><strong>Instrucciones de pago:</strong> coordina el pago pendiente con administración; indica tu nombre y el tour en la transferencia.</p>`,
+      await construirBloquePagoSeguro(tour),
       plantillas.confirmacionCuerpoHtml ?? "",
     ].filter(Boolean);
 

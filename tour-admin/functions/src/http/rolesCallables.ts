@@ -1,8 +1,15 @@
 import { logger } from "firebase-functions";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { FieldValue } from "firebase-admin/firestore";
-import { assertCallablePermission } from "../shared/authorization";
-import { DEFAULT_ROLE_RECORDS, type PermissionAction, type PermissionResource, type RolePermissionMap } from "../shared/defaultRoles";
+import { assertActiveUserWithPermission } from "../shared/authorization";
+import {
+  DEFAULT_ROLE_RECORDS,
+  roleHasPermission,
+  type PermissionAction,
+  type PermissionResource,
+  type RolePermissionMap,
+  type RoleRecord,
+} from "../shared/defaultRoles";
 import { adminDb } from "../shared/firebaseAdmin";
 
 const RESOURCES: PermissionResource[] = [
@@ -60,13 +67,37 @@ function normalizePermisos(
   return result;
 }
 
+function assertNotEditingOwnRole(callerRoleId: string, targetRoleId: string): void {
+  if (callerRoleId !== targetRoleId) {
+    return;
+  }
+  throw new HttpsError("failed-precondition", "No puedes modificar el rol que tienes asignado.");
+}
+
+export function assertPermissionsWithinCallerGrant(
+  callerRole: RoleRecord,
+  requested: RolePermissionMap,
+): void {
+  for (const resource of RESOURCES) {
+    for (const action of ACTIONS) {
+      if (requested[resource][action] === true && !roleHasPermission(callerRole, resource, action)) {
+        throw new HttpsError("permission-denied", "No puedes otorgar permisos que no posees.");
+      }
+    }
+  }
+}
+
 function ensureAdminLockoutProtection(
   roleId: string,
   esSistema: boolean,
   permisos: RolePermissionMap,
+  isActive: boolean,
 ): void {
   if (!(esSistema && roleId === "admin")) {
     return;
+  }
+  if (!isActive) {
+    throw new HttpsError("failed-precondition", "El rol admin no puede desactivarse.");
   }
   for (const action of ACTIONS) {
     if (permisos.roles[action] !== true) {
@@ -97,9 +128,10 @@ async function writeAudit(input: {
   });
 }
 
-export const saveRole = onCall(async (request) => {
-  const { uid } = await assertCallablePermission(request, "roles", "update");
-  const payload = request.data as SaveRolePayload;
+export async function saveRoleHandler(request: CallableRequest): Promise<{ id: string }> {
+  const caller = await assertActiveUserWithPermission(request, "roles", "update");
+  const { uid } = caller;
+  const payload = (request.data ?? {}) as SaveRolePayload;
   const nombre = typeof payload.nombre === "string" ? payload.nombre.trim() : "";
   const descripcion = typeof payload.descripcion === "string" ? payload.descripcion.trim() : "";
   if (nombre.length < 2) {
@@ -120,6 +152,7 @@ export const saveRole = onCall(async (request) => {
   if (!ROLE_ID_PATTERN.test(roleId)) {
     throw new HttpsError("invalid-argument", "Id de rol inválido.");
   }
+  assertNotEditingOwnRole(caller.roleId, roleId);
 
   const existingSnap = await adminDb.collection("roles").doc(roleId).get();
   const existing = existingSnap.data();
@@ -129,11 +162,12 @@ export const saveRole = onCall(async (request) => {
   }
 
   const permisos = normalizePermisos(payload.permisos);
-  ensureAdminLockoutProtection(roleId, esSistema || roleId === "admin", permisos);
+  ensureAdminLockoutProtection(roleId, esSistema || roleId === "admin", permisos, payload.activo !== false);
+  assertPermissionsWithinCallerGrant(caller.role, permisos);
 
   const isCreate = !existingSnap.exists;
-  if (isCreate) {
-    await assertCallablePermission(request, "roles", "create");
+  if (isCreate && !roleHasPermission(caller.role, "roles", "create")) {
+    throw new HttpsError("permission-denied", "No tienes permisos para realizar esta acción.");
   }
 
   const doc = {
@@ -158,10 +192,12 @@ export const saveRole = onCall(async (request) => {
   });
   logger.info("saveRole ok", { roleId, isCreate, uid });
   return { id: roleId };
-});
+}
+
+export const saveRole = onCall(saveRoleHandler);
 
 export const deleteRole = onCall(async (request) => {
-  const { uid } = await assertCallablePermission(request, "roles", "delete");
+  const { uid } = await assertActiveUserWithPermission(request, "roles", "delete");
   const roleId = typeof request.data?.id === "string" ? request.data.id.trim() : "";
   if (!roleId) {
     throw new HttpsError("invalid-argument", "id es obligatorio.");
@@ -194,31 +230,24 @@ export const deleteRole = onCall(async (request) => {
   return { id: roleId, deleted: true };
 });
 
-export const seedDefaultRoles = onCall(async (request) => {
-  const { uid } = await assertCallablePermission(request, "roles", "create");
+export async function seedDefaultRolesHandler(
+  request: CallableRequest,
+): Promise<{ created: number; updated: number }> {
+  const { uid } = await assertActiveUserWithPermission(request, "roles", "update");
   let created = 0;
-  let updated = 0;
 
   for (const role of DEFAULT_ROLE_RECORDS) {
     const ref = adminDb.collection("roles").doc(role.id);
     const snap = await ref.get();
     if (snap.exists) {
-      await ref.set(
-        {
-          ...role,
-          actualizadoEn: FieldValue.serverTimestamp(),
-        },
-        { merge: true },
-      );
-      updated += 1;
-    } else {
-      await ref.set({
-        ...role,
-        creadoEn: FieldValue.serverTimestamp(),
-        actualizadoEn: FieldValue.serverTimestamp(),
-      });
-      created += 1;
+      continue;
     }
+    await ref.create({
+      ...role,
+      creadoEn: FieldValue.serverTimestamp(),
+      actualizadoEn: FieldValue.serverTimestamp(),
+    });
+    created += 1;
   }
 
   await writeAudit({
@@ -226,8 +255,10 @@ export const seedDefaultRoles = onCall(async (request) => {
     accion: "role.seed",
     entidad: "roles",
     entidadId: "defaults",
-    detalle: { created, updated },
+    detalle: { created },
   });
-  logger.info("seedDefaultRoles ok", { created, updated, uid });
-  return { created, updated };
-});
+  logger.info("seedDefaultRoles ok", { created, uid });
+  return { created, updated: 0 };
+}
+
+export const seedDefaultRoles = onCall(seedDefaultRolesHandler);

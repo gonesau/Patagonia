@@ -1,6 +1,7 @@
 export { onInscripcionCreada } from "./triggers/onInscripcionCreada";
 export { onInscripcionEscrita } from "./triggers/onInscripcionEscrita";
 export { onUsuarioSistemaWrite } from "./triggers/onUsuarioSistemaWrite";
+export { onRolWrite } from "./triggers/onRolWrite";
 export { recordatoriosscheduler } from "./scheduled/recordatoriosscheduler";
 export { crearCarpetaDrive } from "./http/crearCarpetaDrive";
 export { enviarLinkFotos } from "./http/enviarLinkFotos";
@@ -18,4 +19,5 @@ export {
   consultarLinkRegistroCallable as consultarLinkRegistro,
   resolverIdentidadRegistroCallable as resolverIdentidadRegistro,
   completarRegistroLinkCallable as completarRegistroLink,
+  registrarPreferenciaPagoCallable as registrarPreferenciaPago,
 } from "./http/registroLinkCallables";

@@ -5,6 +5,7 @@ import {
   completarRegistroLink,
   consultarLinkRegistro,
   crearLinkRegistro,
+  registrarPreferenciaPago,
   resolverIdentidadRegistro,
   resumenLink,
 } from "../registro/registroLinkCore.js";
@@ -130,6 +131,21 @@ export const completarRegistroLinkCallable = onCall(publico, async (request) => 
         { codigo: resultado.codigo, previewNombre: resultado.previewNombre },
       );
     }
+    return { ok: true, opcionesPago: resultado.opcionesPago };
+  } catch (error) {
+    throw aHttpsError(error);
+  }
+});
+
+export const registrarPreferenciaPagoCallable = onCall(publico, async (request) => {
+  const token = typeof request.data?.token === "string" ? request.data.token : "";
+  if (!token) {
+    throw new HttpsError("invalid-argument", "token es obligatorio.");
+  }
+  consumirRateLimit(`preferencia:${ipDe(request)}`);
+  try {
+    await registrarPreferenciaPago({ repo: firestoreRegistroRepositorio, token, metodo: request.data?.metodo });
+    logger.info("Preferencia de pago registrada", { metodo: request.data?.metodo });
     return { ok: true };
   } catch (error) {
     throw aHttpsError(error);
