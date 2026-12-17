@@ -7,12 +7,29 @@ import { adminDb } from "../shared/firebaseAdmin";
 const DEFAULT_PAGE_SIZE = 200;
 const MAX_PAGE_SIZE = 500;
 
-const INSCRIPCION_FINANCIAL_FIELDS = [
+/** Mirrors inscripcionFinancialFields() in firestore.rules; a test keeps both lists in sync. */
+export const INSCRIPCION_FINANCIAL_FIELDS = [
   "montoTotal",
   "montoPagado",
   "montoCobrado",
   "montoDevuelto",
   "estadoPago",
+] as const;
+
+/**
+ * Allow-list for roles without verFinanzas: any field not named here (including fields added to
+ * the document in the future) is never returned to them.
+ */
+export const INSCRIPCION_PUBLIC_FIELDS = [
+  "vagoId",
+  "vagoNombre",
+  "vagoEmail",
+  "vagoTelefono",
+  "estado",
+  "inscritoEn",
+  "origen",
+  "metodoPagoPreferido",
+  "metodoPagoPreferidoEn",
 ] as const;
 
 type InscripcionView = Record<string, unknown>;
@@ -42,12 +59,14 @@ function toJsonSafe(value: unknown): unknown {
   return value;
 }
 
-export function removeFinancialFields(data: Record<string, unknown>): Record<string, unknown> {
-  const sanitized = { ...data };
-  for (const field of INSCRIPCION_FINANCIAL_FIELDS) {
-    delete sanitized[field];
+export function projectPublicFields(data: Record<string, unknown>): Record<string, unknown> {
+  const projected: Record<string, unknown> = {};
+  for (const field of INSCRIPCION_PUBLIC_FIELDS) {
+    if (field in data) {
+      projected[field] = data[field];
+    }
   }
-  return sanitized;
+  return projected;
 }
 
 function readPageSize(payload: Record<string, unknown>): number {
@@ -80,7 +99,7 @@ export async function listarInscripcionesTourHandler(
   const canViewFinancials = caller.role.verFinanzas;
   const items = snapshot.docs.slice(0, pageSize).map((document) => {
     const data = (document.data() ?? {}) as Record<string, unknown>;
-    const visibleData = canViewFinancials ? data : removeFinancialFields(data);
+    const visibleData = canViewFinancials ? data : projectPublicFields(data);
     return { id: document.id, ...(toJsonSafe(visibleData) as Record<string, unknown>) };
   });
 

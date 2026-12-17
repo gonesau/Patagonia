@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CallableRequest } from "firebase-functions/v2/https";
 
@@ -7,7 +9,12 @@ vi.mock("../shared/firebaseAdmin", async () => ({
 }));
 
 import { fakeAdminDb } from "../testing/fakeAdminDb";
-import { listarInscripcionesTourHandler, removeFinancialFields } from "./listarInscripcionesTour";
+import {
+  INSCRIPCION_FINANCIAL_FIELDS,
+  INSCRIPCION_PUBLIC_FIELDS,
+  listarInscripcionesTourHandler,
+  projectPublicFields,
+} from "./listarInscripcionesTour";
 
 const FINANCIAL_FIELDS = ["montoTotal", "montoPagado", "montoCobrado", "montoDevuelto", "estadoPago"];
 
@@ -133,13 +140,98 @@ describe("listarInscripcionesTourHandler sanitized view", () => {
   });
 });
 
-describe("removeFinancialFields", () => {
+describe("projectPublicFields", () => {
   it("does not mutate its input", () => {
     const original = { vagoId: "v1", montoTotal: 10, estadoPago: "pendiente" };
 
-    const sanitized = removeFinancialFields(original);
+    const projected = projectPublicFields(original);
 
-    expect(sanitized).toEqual({ vagoId: "v1" });
+    expect(projected).toEqual({ vagoId: "v1" });
     expect(original).toHaveProperty("montoTotal");
+  });
+
+  it("drops every field that is not in the allow-list", () => {
+    const projected = projectPublicFields({
+      vagoId: "v1",
+      inscritoPor: "uid-1",
+      notaInterna: "texto",
+      montoFuturo: 10,
+      descuento: 5,
+    });
+
+    expect(projected).toEqual({ vagoId: "v1" });
+  });
+});
+
+describe("listarInscripcionesTourHandler allow-list", () => {
+  beforeEach(seedDatabase);
+
+  it("returns only allow-listed fields to roles without verFinanzas, even for fields added in the future", async () => {
+    fakeAdminDb.write("tours/t1/inscripciones/i9", {
+      vagoId: "v9",
+      vagoNombre: "Nueva",
+      estado: "inscrito",
+      inscritoPor: "uid-1",
+      notaInterna: "no mostrar",
+      montoFuturo: 99,
+      comprobanteUrl: "https://example.test/c.pdf",
+      ...Object.fromEntries(FINANCIAL_FIELDS.map((field) => [field, 1])),
+    });
+
+    for (const uid of ["guide", "operator"]) {
+      const result = await listarInscripcionesTourHandler(buildRequest(uid, { tourId: "t1" }));
+
+      for (const item of result.items) {
+        const unexpected = Object.keys(item).filter(
+          (key) => key !== "id" && !(INSCRIPCION_PUBLIC_FIELDS as readonly string[]).includes(key),
+        );
+        expect(unexpected, `${uid} received non allow-listed fields in ${String(item.id)}`).toEqual([]);
+      }
+    }
+  });
+
+  it("returns the complete document, extra fields included, to roles with verFinanzas", async () => {
+    fakeAdminDb.write("tours/t1/inscripciones/i9", { vagoId: "v9", estado: "inscrito", inscritoPor: "uid-1", montoTotal: 7 });
+
+    const result = await listarInscripcionesTourHandler(buildRequest("accountant", { tourId: "t1" }));
+
+    expect(itemById(result, "i9")).toMatchObject({ inscritoPor: "uid-1", montoTotal: 7 });
+  });
+});
+
+describe("allow-list definitions", () => {
+  it("never overlaps with the financial fields", () => {
+    const overlap = INSCRIPCION_PUBLIC_FIELDS.filter((field) =>
+      (INSCRIPCION_FINANCIAL_FIELDS as readonly string[]).includes(field),
+    );
+
+    expect(overlap).toEqual([]);
+  });
+
+  it("covers every non-financial field declared by the Inscripcion client type", () => {
+    const typeSource = readFileSync(resolve(__dirname, "../../../src/types/inscripcion.types.ts"), "utf8");
+    const interfaceBody = /export interface Inscripcion \{([\s\S]*?)\n\}/.exec(typeSource)?.[1] ?? "";
+    const declaredFields = [...interfaceBody.matchAll(/^\s+(\w+)\??:/gm)].map((match) => match[1]);
+
+    const missing = declaredFields.filter(
+      (field) =>
+        field !== "id" &&
+        !(INSCRIPCION_FINANCIAL_FIELDS as readonly string[]).includes(field) &&
+        !(INSCRIPCION_PUBLIC_FIELDS as readonly string[]).includes(field),
+    );
+
+    expect(declaredFields.length).toBeGreaterThan(5);
+    expect(missing).toEqual([]);
+  });
+
+  it("matches inscripcionFinancialFields() in firestore.rules", () => {
+    const rulesSource = readFileSync(resolve(__dirname, "../../../firestore.rules"), "utf8");
+    const functionBody = /function inscripcionFinancialFields\(\)\s*\{\s*return\s*\[([^\]]*)\]/.exec(rulesSource)?.[1];
+    if (functionBody === undefined) {
+      throw new Error("inscripcionFinancialFields() was not found in firestore.rules");
+    }
+    const rulesFields = [...functionBody.matchAll(/'([^']+)'/g)].map((match) => match[1]);
+
+    expect([...rulesFields].sort()).toEqual([...INSCRIPCION_FINANCIAL_FIELDS].sort());
   });
 });

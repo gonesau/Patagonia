@@ -97,10 +97,12 @@ function addDays(base: Date, days: number): Date {
 
 export function ToursPage() {
   const { profile } = useAuth();
-  const { canViewFinancial, can, isReadOnly } = usePermissions();
+  const { canViewFinancial, can, isReadOnly, restrictsAssignedTours } = usePermissions();
   const isAdmin = can("manage", "tours") || can("create", "tours");
   const canViewTransporte = can("view", "transporte");
-  const toursReadOnly = isReadOnly("tours");
+  // The rules never let a role restricted to assigned tours enroll, edit or remove inscripciones.
+  const canWriteInscripciones = isAdmin && !restrictsAssignedTours;
+  const isInscripcionesReadOnly = isReadOnly("tours") || restrictsAssignedTours;
   const canVerFinanzasEnReportes = canViewFinancial;
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -704,11 +706,13 @@ export function ToursPage() {
 
           {!isAdmin ? null : (
             <>
-              <div className="flex flex-wrap justify-start gap-3">
-                <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
-                  Inscribir vago
-                </Button>
-              </div>
+              {canWriteInscripciones ? (
+                <div className="flex flex-wrap justify-start gap-3">
+                  <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
+                    Inscribir vago
+                  </Button>
+                </div>
+              ) : null}
               <LinkRegistroPanel tourId={selectedTourId} isAdmin={isAdmin} />
             </>
           )}
@@ -717,7 +721,7 @@ export function ToursPage() {
           <VagosInscritosPanel
             tourId={selectedTourId}
             inscripciones={inscripciones}
-            isReadOnly={toursReadOnly}
+            isReadOnly={isInscripcionesReadOnly}
             canViewFinancial={canViewFinancial}
             isExportingPdf={isExportingPdf}
             onRegistrarPago={(inscripcion) => setPagoInscripcionTarget(inscripcion)}
@@ -763,7 +767,7 @@ export function ToursPage() {
         isOpen={isInscribirVagoModalOpen}
         onClose={() => setIsInscribirVagoModalOpen(false)}
         cuposDisponibles={cuposDisponibles}
-        isReadOnly={toursReadOnly}
+        isReadOnly={isInscripcionesReadOnly}
         isSubmitting={isSubmittingInscripcion}
         onSubmit={handleInscribirVago}
         paymentMethods={metodosPagoCatalog}

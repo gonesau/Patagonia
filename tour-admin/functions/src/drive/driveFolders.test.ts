@@ -286,6 +286,45 @@ describe("revokeExpiredDriveFolders", () => {
     expect(summary).toEqual({ revoked: 0, failed: 0, skipped: 1 });
     expect(gateway.revokePublicAccess).not.toHaveBeenCalled();
   });
+
+  it.each([
+    "folder/../other",
+    "id with spaces",
+    "id' or '1'='1",
+    "id\nnewline",
+    "validid\n",
+    "https://drive.example/folder",
+    "ñandú",
+    "a.b",
+  ])("skips a ready record whose folder id %j is not a plain Drive id", async (folderId) => {
+    seedTour("tampered", { driveCarpeta: readyRecord(folderId, TOUR_END) });
+    const gateway = createGatewayMocks();
+
+    const summary = await revokeExpiredDriveFolders(gateway, NOW);
+
+    expect(summary).toEqual({ revoked: 0, failed: 0, skipped: 1 });
+    expect(gateway.revokePublicAccess).not.toHaveBeenCalled();
+    expect(readDriveRecord("tampered")).toMatchObject({ estado: "lista" });
+  });
+
+  it.each([42, null, "", { nested: "id" }])("skips a ready record whose folder id is %j", async (folderId) => {
+    seedTour("tampered", { driveCarpeta: { ...readyRecord("placeholder", TOUR_END), id: folderId } });
+    const gateway = createGatewayMocks();
+
+    const summary = await revokeExpiredDriveFolders(gateway, NOW);
+
+    expect(summary).toEqual({ revoked: 0, failed: 0, skipped: 1 });
+    expect(gateway.revokePublicAccess).not.toHaveBeenCalled();
+  });
+
+  it("accepts the characters of real Drive ids", async () => {
+    seedTour("real", { driveCarpeta: readyRecord("1aB-cD_eF2gH3iJ4kL5mN6oP7qR8sT9uV", TOUR_END) });
+    const gateway = createGatewayMocks();
+
+    const summary = await revokeExpiredDriveFolders(gateway, NOW);
+
+    expect(summary).toEqual({ revoked: 1, failed: 0, skipped: 0 });
+  });
 });
 
 describe("enviarLinkFotos with Drive folder state", () => {

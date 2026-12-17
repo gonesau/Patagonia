@@ -11,6 +11,12 @@ export interface DriveFolderRecord {
 }
 
 const DRIVE_FOLDER_STATUSES: readonly string[] = ["creando", "lista", "revocada"];
+const DRIVE_FOLDER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
+
+/** The folder id is interpolated into Drive API requests, so only the plain id alphabet is accepted. */
+export function isValidDriveFolderId(value: unknown): value is string {
+  return typeof value === "string" && DRIVE_FOLDER_ID_PATTERN.test(value);
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

@@ -92,6 +92,22 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(inscripcionFinancialFields());
     }
 
+    // An inscripcion can never be moved to another vago or tour after it is created.
+    function keepsInscripcionIdentity() {
+      return request.resource.data.get('vagoId', null) == resource.data.get('vagoId', null)
+        && request.resource.data.get('tourId', null) == resource.data.get('tourId', null);
+    }
+
+    // tours.driveCarpeta is the Drive folder state; only the Admin SDK (functions) may write it,
+    // otherwise a client could point the scheduled revocation at an arbitrary folder.
+    function createsTourWithDriveFolder() {
+      return 'driveCarpeta' in request.resource.data;
+    }
+
+    function changesTourDriveFolder() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['driveCarpeta']);
+    }
+
     // Rules cannot hide fields, so inscripciones (which carry the financial fields) are only
     // readable by roles with verFinanzas. Everyone else reads them through the
     // listarInscripcionesTour callable, which strips the financial fields.
@@ -200,20 +216,28 @@ service cloud.firestore {
 
     match /tours/{tourId} {
       allow read: if canReadTour(resource.data);
-      allow create: if hasPerm('tours', 'create') && canAccessTourData(request.resource.data);
+      allow create: if hasPerm('tours', 'create')
+        && canAccessTourData(request.resource.data)
+        && !createsTourWithDriveFolder();
       // Both versions are checked so a restricted role cannot reassign a tour away from itself.
       allow update: if canUpdateRecord('tours')
         && canAccessTourData(resource.data)
-        && canAccessTourData(request.resource.data);
+        && canAccessTourData(request.resource.data)
+        && !changesTourDriveFolder();
       allow delete: if hasPerm('tours', 'delete') && canAccessTourData(resource.data);
 
+      // Restricted roles (guides) only read their tours; they never enroll, edit or remove
+      // inscripciones, whatever their role document grants.
       match /inscripciones/{inscripcionId} {
         allow read: if canReadInscripcionesDirectly(tourId);
-        allow create: if (hasPerm('tours', 'create') || hasPerm('tours', 'update')) && canAccessTourId(tourId);
+        allow create: if (hasPerm('tours', 'create') || hasPerm('tours', 'update'))
+          && unrestrictedRole()
+          && request.resource.data.get('vagoId', null) is string;
         allow update: if hasPerm('tours', 'update')
-          && canAccessTourId(tourId)
+          && unrestrictedRole()
+          && keepsInscripcionIdentity()
           && (!touchesInscripcionFinancials() || hasFinanceAccess());
-        allow delete: if hasPerm('tours', 'delete') && canAccessTourId(tourId);
+        allow delete: if hasPerm('tours', 'delete') && unrestrictedRole();
       }
 
       match /compras/{compraId} {

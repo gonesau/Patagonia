@@ -1,7 +1,7 @@
 import { logger } from "firebase-functions";
 import { adminDb } from "../shared/firebaseAdmin";
 import type { DriveGateway } from "./driveGateway";
-import { readDriveFolderRecord } from "./driveFolderRecord";
+import { isValidDriveFolderId, readDriveFolderRecord } from "./driveFolderRecord";
 import { markDriveFolderRevoked } from "./driveFolderRepository";
 
 export const REVOCATION_BATCH_SIZE = 50;
@@ -27,8 +27,8 @@ type RevocationOutcome = "revoked" | "skipped";
 
 async function revokeTourFolder(gateway: DriveGateway, tour: ExpiredTourSnapshot, now: Date): Promise<RevocationOutcome> {
   const folderId = readDriveFolderRecord(tour.data()?.driveCarpeta)?.id;
-  if (!folderId) {
-    logger.warn("revocarDriveVencido: ready folder record without folder id", { tourId: tour.id });
+  if (!isValidDriveFolderId(folderId)) {
+    logger.warn("revocarDriveVencido: ready folder record without a valid folder id", { tourId: tour.id });
     return "skipped";
   }
   const removedPermissions = await gateway.revokePublicAccess(folderId);
