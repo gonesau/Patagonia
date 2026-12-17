@@ -14,6 +14,8 @@ export const queryKeys = {
   nivelesExperienciaActivos: ["nivelesExperiencia", "activos"] as const,
   categoriasCompraActivas: ["categoriasCompra", "activas"] as const,
   configuracion: ["configuracion"] as const,
+  cuentasBancarias: ["cuentasBancarias"] as const,
+  instruccionesEfectivo: ["configuracionPagos", "instruccionesEfectivo"] as const,
   tours: ["tours"] as const,
   toursPage: (role: UserRole | undefined, guiaId: string | undefined) =>
     ["tours", "page", role ?? "anon", guiaId ?? "all"] as const,

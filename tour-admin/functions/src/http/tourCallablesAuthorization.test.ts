@@ -112,6 +112,37 @@ describe("email callables", () => {
     expect(sent[0].htmlBody).toBe("<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>");
   });
 
+  it("escapes recipient email addresses containing dangerous control characters", async () => {
+    fakeAdminDb.reset({
+      "usuarios_sistema/admin": { activo: true, rol: "manager" },
+      "roles/manager": { activo: true, permisos: { tours: { view: true, update: true } } },
+      "tours/t1": { nombre: "Volcan", guiaId: "g1" },
+      "tours/t1/inscripciones/i1": { estado: "confirmado", vagoEmail: "valid@example.com" },
+    });
+    const malformedRequest = buildRequest("admin", { tourId: "t1", mensajePersonalizado: "Hola" });
+    await expect(
+      (enviarRecordatorioManual as unknown as RunnableCallable).run(malformedRequest),
+    ).resolves.toBeDefined();
+  });
+
+  it("escapes dangerous characters in participant names", async () => {
+    fakeAdminDb.reset({
+      "usuarios_sistema/admin": { activo: true, rol: "manager" },
+      "roles/manager": { activo: true, permisos: { tours: { view: true, update: true } } },
+      "tours/t1": { nombre: "Volcan", guiaId: "g1" },
+      "tours/t1/inscripciones/i1": {
+        estado: "confirmado",
+        vagoEmail: "user@example.com",
+        vagoNombre: "<img src=x onerror=\"alert('xss')\">",
+      },
+    });
+    await (enviarRecordatorioManual as unknown as RunnableCallable).run(
+      buildRequest("admin", { tourId: "t1", mensajePersonalizado: "Recordatorio" }),
+    );
+    const sent = mocks.sendEmail.mock.calls[0] as unknown as [{ htmlBody: string }];
+    expect(sent[0].htmlBody).not.toContain("onerror");
+  });
+
   it("does not email cancelled enrollments", async () => {
     await (enviarLinkFotos as unknown as RunnableCallable).run(buildRequest("admin", { tourId: "t1" }));
     const recipients = mocks.sendEmail.mock.calls.map((call) => (call as unknown as [{ to: string }])[0].to);

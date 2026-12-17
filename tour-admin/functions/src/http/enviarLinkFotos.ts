@@ -44,10 +44,26 @@ export const enviarLinkFotos = onCall(async (request) => {
   const htmlExtra = plantillas.linkFotosCuerpoHtml ?? "";
 
   const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
+  
+  const driveFolderUrl = typeof tour.driveFolderUrl === "string" ? tour.driveFolderUrl : "";
+  const driveLinkHtml = driveFolderUrl 
+    ? (() => {
+        try {
+          const parsed = new URL(driveFolderUrl);
+          if (parsed.protocol === "https:") {
+            return `<p>Fotos: ${sanitizeHtmlText(driveFolderUrl)}</p>`;
+          }
+        } catch {
+          // Invalid URL, skip it
+        }
+        return "";
+      })()
+    : "";
+  
   const htmlBody = [
     `<p>${sanitizeHtmlText(customMessage || DEFAULT_MESSAGE)}</p>`,
     htmlExtra,
-    `<p>Fotos: ${sanitizeHtmlText(String(tour.driveFolderUrl))}</p>`,
+    driveLinkHtml,
   ]
     .filter(Boolean)
     .join("");

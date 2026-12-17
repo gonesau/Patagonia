@@ -1,6 +1,7 @@
 import { httpsCallable } from "firebase/functions";
 import { FirebaseError } from "firebase/app";
 import { getFirebaseFunctions } from "./firebase";
+import type { MetodoPagoPreferido, OpcionesPago } from "@/types/opcionesPago.types";
 import { ServiceError } from "./serviceErrors";
 
 export interface RegistroLinkResumen {
@@ -15,12 +16,13 @@ export interface ConsultaLinkRegistro {
   motivo?: string;
   tourNombre?: string;
   fechaInicioIso?: string;
+  yaInscrito?: boolean;
+  opcionesPago?: OpcionesPago;
 }
 
 export interface ResolucionIdentidad {
-  resultado: "invalido" | "ninguno" | "unico" | "ambiguo";
+  resultado: "invalido" | "ninguno" | "unico";
   mensaje?: string;
-  previewNombre?: string;
   camposFaltantes?: string[];
 }
 
@@ -39,33 +41,49 @@ export interface DatosRegistroPublico {
   restriccionesMedicas?: string;
 }
 
+export const CODIGO_VINCULACION_FALLIDA = "VINCULACION_FALLIDA";
+export const CODIGO_REQUIERE_CONFIRMACION = "REQUIERE_CONFIRMACION";
+
 export class RegistroLinkError extends ServiceError {
   readonly codigo?: string;
-  readonly previewNombre?: string;
 
-  constructor(message: string, codigo?: string, previewNombre?: string) {
+  constructor(message: string, codigo?: string) {
     super(message);
     this.name = "RegistroLinkError";
     this.codigo = codigo;
-    this.previewNombre = previewNombre;
+  }
+
+  get esFalloDeVerificacion(): boolean {
+    return this.codigo === CODIGO_VINCULACION_FALLIDA || this.codigo === CODIGO_REQUIERE_CONFIRMACION;
   }
 }
 
-function detalleCallable(error: FirebaseError): { codigo?: string; previewNombre?: string } {
+interface DetalleCodigo {
+  codigo?: string;
+}
+
+function detalleCallable(error: FirebaseError): DetalleCodigo {
   const conDetalles = error as FirebaseError & {
-    details?: { codigo?: string; previewNombre?: string };
-    customData?: { codigo?: string; previewNombre?: string; details?: { codigo?: string; previewNombre?: string } };
+    details?: DetalleCodigo;
+    customData?: DetalleCodigo & { details?: DetalleCodigo };
   };
   return {
     codigo: conDetalles.details?.codigo ?? conDetalles.customData?.codigo ?? conDetalles.customData?.details?.codigo,
-    previewNombre:
-      conDetalles.details?.previewNombre ??
-      conDetalles.customData?.previewNombre ??
-      conDetalles.customData?.details?.previewNombre,
   };
 }
 
 const MENSAJE_GENERICO = "No fue posible completar el registro. Revisá tu conexión e intentá de nuevo.";
+
+// Mensajes fijos en el cliente: el servidor responde igual ante cualquier fallo de verificación para no filtrar datos de perfiles.
+export const MENSAJE_VINCULACION_FALLIDA =
+  "No pudimos verificar tus datos. Revisá el DUI y el correo o creá un registro nuevo.";
+export const MENSAJE_PERFIL_EXISTENTE =
+  "Ya existe un perfil con esos datos. Para continuar, ingresá tu DUI y tu correo registrados.";
+
+const MENSAJES_POR_CODIGO: Readonly<Record<string, string>> = {
+  [CODIGO_VINCULACION_FALLIDA]: MENSAJE_VINCULACION_FALLIDA,
+  [CODIGO_REQUIERE_CONFIRMACION]: MENSAJE_PERFIL_EXISTENTE,
+};
 
 const CODIGOS_CON_MENSAJE_DE_NEGOCIO = new Set([
   "functions/invalid-argument",
@@ -78,6 +96,10 @@ const CODIGOS_CON_MENSAJE_DE_NEGOCIO = new Set([
 ]);
 
 function mensajeVisible(error: FirebaseError, codigoNegocio?: string): string {
+  const mensajeFijo = codigoNegocio ? MENSAJES_POR_CODIGO[codigoNegocio] : undefined;
+  if (mensajeFijo) {
+    return mensajeFijo;
+  }
   if (codigoNegocio || CODIGOS_CON_MENSAJE_DE_NEGOCIO.has(error.code)) {
     return error.message || MENSAJE_GENERICO;
   }
@@ -93,10 +115,40 @@ function aRegistroError(error: unknown): never {
     if (!detalle.codigo && !CODIGOS_CON_MENSAJE_DE_NEGOCIO.has(error.code)) {
       console.error("[registroLinkService] Error técnico", error);
     }
-    throw new RegistroLinkError(mensajeVisible(error, detalle.codigo), detalle.codigo, detalle.previewNombre);
+    throw new RegistroLinkError(mensajeVisible(error, detalle.codigo), detalle.codigo);
   }
   console.error("[registroLinkService] Error inesperado", error);
   throw new RegistroLinkError(MENSAJE_GENERICO);
+}
+
+export type SolicitudCompletarRegistro =
+  | { decision: "enlazar"; token: string; dui: string; email: string; datos: DatosRegistroPublico }
+  | { decision: "crear"; token: string; identificador: string; datos: DatosRegistroPublico };
+
+function armarPayloadCompletar(input: SolicitudCompletarRegistro) {
+  if (input.decision === "enlazar") {
+    return {
+      token: input.token,
+      decision: input.decision,
+      identificador: input.dui,
+      identificadorSecundario: input.email,
+      datos: input.datos,
+    };
+  }
+  return { token: input.token, decision: input.decision, identificador: input.identificador, datos: input.datos };
+}
+
+// Solo se conservan los campos esperados: cualquier dato adicional del servidor (p. ej. nombres) no llega a la interfaz.
+function leerResolucion(data: unknown): ResolucionIdentidad {
+  const registro = data && typeof data === "object" ? (data as Record<string, unknown>) : {};
+  if (registro.resultado === "invalido") {
+    return { resultado: "invalido", mensaje: typeof registro.mensaje === "string" ? registro.mensaje : undefined };
+  }
+  if (registro.resultado === "unico") {
+    const faltantes = Array.isArray(registro.camposFaltantes) ? registro.camposFaltantes : [];
+    return { resultado: "unico", camposFaltantes: faltantes.filter((campo): campo is string => typeof campo === "string") };
+  }
+  return { resultado: "ninguno" };
 }
 
 export function urlRegistroPublico(token: string): string {
@@ -144,26 +196,34 @@ export const registroLinkService = {
     }
   },
 
-  async resolver(token: string, identificador: string, identificadorSecundario?: string): Promise<ResolucionIdentidad> {
+  async resolver(input: { token: string; dui: string; email: string }): Promise<ResolucionIdentidad> {
     try {
       const callable = httpsCallable(getFirebaseFunctions(), "resolverIdentidadRegistro");
-      const result = await callable({ token, identificador, identificadorSecundario });
-      return result.data as ResolucionIdentidad;
+      const result = await callable({
+        token: input.token,
+        identificador: input.dui,
+        identificadorSecundario: input.email,
+      });
+      return leerResolucion(result.data);
     } catch (error) {
       aRegistroError(error);
     }
   },
 
-  async completar(input: {
-    token: string;
-    identificador: string;
-    identificadorSecundario?: string;
-    decision: "enlazar" | "crear";
-    datos: DatosRegistroPublico;
-  }): Promise<void> {
+  async completar(input: SolicitudCompletarRegistro): Promise<OpcionesPago | null> {
     try {
       const callable = httpsCallable(getFirebaseFunctions(), "completarRegistroLink");
-      await callable(input);
+      const result = await callable(armarPayloadCompletar(input));
+      return (result.data as { opcionesPago?: OpcionesPago }).opcionesPago ?? null;
+    } catch (error) {
+      aRegistroError(error);
+    }
+  },
+
+  async registrarPreferenciaPago(token: string, metodo: MetodoPagoPreferido): Promise<void> {
+    try {
+      const callable = httpsCallable(getFirebaseFunctions(), "registrarPreferenciaPago");
+      await callable({ token, metodo });
     } catch (error) {
       aRegistroError(error);
     }

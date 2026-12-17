@@ -4,6 +4,7 @@ import { AlertMessage } from "@/components/ui/AlertMessage";
 import { Select } from "@/components/ui/Select";
 import { useAuth } from "@/hooks/useAuth";
 import { CatalogCrudSection } from "./components/CatalogCrudSection";
+import { CuentasBancariasSection } from "./components/CuentasBancariasSection";
 import { TerrenosCrudSection } from "./components/TerrenosCrudSection";
 import { UsersAdminSection } from "./components/UsersAdminSection";
 import { AuditoriaAdminSection } from "./components/AuditoriaAdminSection";
@@ -16,6 +17,7 @@ type AdminTabId =
   | "tiposVehiculo"
   | "relacionesEmergencia"
   | "metodosPago"
+  | "cuentasBancarias"
   | "estadosGuia"
   | "nivelesExperiencia"
   | "terrenos";
@@ -34,6 +36,7 @@ const tabs: AdminTab[] = [
   { id: "tiposVehiculo", label: "Tipos de vehículo" },
   { id: "relacionesEmergencia", label: "Relación de emergencia" },
   { id: "metodosPago", label: "Métodos de pago" },
+  { id: "cuentasBancarias", label: "Pagos y cuentas bancarias" },
   { id: "estadosGuia", label: "Estado de guía" },
   { id: "nivelesExperiencia", label: "Nivel de experiencia" },
   { id: "terrenos", label: "Terrenos" },
@@ -120,6 +123,9 @@ export function AdministracionPage() {
           onDeactivate={adminState.metodosPago.deactivate}
         />
       );
+    }
+    if (activeTab === "cuentasBancarias") {
+      return <CuentasBancariasSection />;
     }
     if (activeTab === "estadosGuia") {
       return (

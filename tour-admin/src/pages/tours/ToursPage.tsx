@@ -73,6 +73,7 @@ const defaultValues: TourFormValues = {
   transporteId: "",
   costoTransporte: 0,
   costosExtras: 0,
+  linkPagoWompi: "",
   recordatoriosAutomaticosHabilitados: true,
 };
 
@@ -269,6 +270,7 @@ export function ToursPage() {
       transporteId: tour.transporteId ?? "",
       costoTransporte: tour.costoTransporte ?? 0,
       costosExtras: tour.costosExtras ?? 0,
+      linkPagoWompi: "",
       recordatoriosAutomaticosHabilitados: tour.recordatoriosAutomaticosHabilitados !== false,
     });
     setIsTourModalOpen(true);
@@ -290,6 +292,7 @@ export function ToursPage() {
       transporteId: tour.transporteId ?? "",
       costoTransporte: tour.costoTransporte ?? 0,
       costosExtras: tour.costosExtras ?? 0,
+      linkPagoWompi: tour.linkPagoWompi ?? "",
       recordatoriosAutomaticosHabilitados: tour.recordatoriosAutomaticosHabilitados !== false,
     });
     setIsTourModalOpen(true);
@@ -370,6 +373,7 @@ export function ToursPage() {
         transporteId: values.transporteId || undefined,
         costoTransporte: Number(values.costoTransporte ?? 0),
         costosExtras: Number(values.costosExtras ?? 0),
+        linkPagoWompi: values.linkPagoWompi?.trim() ?? "",
         recordatoriosAutomaticosHabilitados: values.recordatoriosAutomaticosHabilitados !== false,
         recordatorio7dEnviado,
         recordatorio1dEnviado,

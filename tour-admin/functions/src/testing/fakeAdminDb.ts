@@ -66,6 +66,13 @@ export class FakeAdminDb {
     return new FakeDocRef(this, path);
   }
 
+  async runTransaction<T>(work: (tx: FakeTransaction) => Promise<T>): Promise<T> {
+    const tx = new FakeTransaction();
+    const result = await work(tx);
+    await tx.commit();
+    return result;
+  }
+
   async listCollections(): Promise<Array<{ id: string }>> {
     const ids = new Set<string>();
     for (const path of this.store.keys()) {
@@ -135,6 +142,31 @@ export class FakeDocRef {
 
   async delete(): Promise<void> {
     this.db.remove(this.path);
+  }
+}
+
+/** Aplica las escrituras al confirmar, igual que Firestore: todas las lecturas ven el estado previo. */
+export class FakeTransaction {
+  private readonly pendingWrites: Array<() => Promise<void>> = [];
+
+  get(target: FakeDocRef | FakeQuery) {
+    return target.get();
+  }
+
+  set(ref: FakeDocRef, data: DocData, options?: { merge?: boolean }): this {
+    this.pendingWrites.push(() => ref.set(data, options));
+    return this;
+  }
+
+  update(ref: FakeDocRef, data: DocData): this {
+    this.pendingWrites.push(() => ref.update(data));
+    return this;
+  }
+
+  async commit(): Promise<void> {
+    for (const write of this.pendingWrites) {
+      await write();
+    }
   }
 }
 

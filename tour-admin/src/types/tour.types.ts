@@ -70,6 +70,8 @@ export interface TourOcurrencia extends SoftDeleteFields {
   politicaCancelacion?: string;
   costoTransporte?: number;
   costosExtras?: number;
+  /** Link de cobro de Wompi específico de esta ocurrencia; opcional. */
+  linkPagoWompi?: string;
   driveFolderUrl?: string;
   driveFolderId?: string;
   recordatorio7dEnviado: boolean;

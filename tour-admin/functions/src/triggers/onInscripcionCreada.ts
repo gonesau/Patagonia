@@ -7,6 +7,7 @@ import { debeOmitirConfirmacionEmail } from "../domain/registroIdentidad";
 import { construirOpcionesPago } from "../domain/opcionesPago";
 import { construirBloquePagoHtml } from "../domain/opcionesPagoEmail";
 import { firestoreRegistroRepositorio } from "../registro/firestoreRegistroRepositorio";
+import { sanitizeHtmlText } from "../shared/htmlEscape";
 
 const BLOQUE_PAGO_GENERICO = "<p><strong>Pago:</strong> la administración te contactará para coordinar el pago.</p>";
 
@@ -73,12 +74,18 @@ export const onInscripcionCreada = onDocumentCreated(
       return;
     }
     const plantillas = await getPlantillasEmailConfig();
+    const vagoNombreSafe = sanitizeHtmlText(typeof data.vagoNombre === "string" ? data.vagoNombre : "");
+    const tourNombreSafe = sanitizeHtmlText(typeof tour.nombre === "string" ? tour.nombre : "Tour");
+    const puntoEncuentroSafe = sanitizeHtmlText(typeof tour.puntoEncuentro === "string" ? tour.puntoEncuentro : "Por confirmar");
+    const guiaNombreSafe = sanitizeHtmlText(guiaNombre);
+    const queLlevarSafe = queLlevar ? sanitizeHtmlText(queLlevar) : "";
+    
     const htmlParts = [
-      `<p>Hola ${data.vagoNombre}, tu inscripción está registrada para <strong>${tour.nombre}</strong>.</p>`,
+      `<p>Hola ${vagoNombreSafe}, tu inscripción está registrada para <strong>${tourNombreSafe}</strong>.</p>`,
       `<p><strong>Fecha y hora:</strong> ${tour.fechaInicio.toDate().toLocaleString("es-SV")}</p>`,
-      `<p><strong>Punto de encuentro:</strong> ${tour.puntoEncuentro ?? "Por confirmar"}</p>`,
-      `<p><strong>Guía:</strong> ${guiaNombre}</p>`,
-      queLlevar ? `<p><strong>Qué llevar:</strong> ${queLlevar}</p>` : "",
+      `<p><strong>Punto de encuentro:</strong> ${puntoEncuentroSafe}</p>`,
+      `<p><strong>Guía:</strong> ${guiaNombreSafe}</p>`,
+      queLlevarSafe ? `<p><strong>Qué llevar:</strong> ${queLlevarSafe}</p>` : "",
       aviso.incluirMonto
         ? `<p><strong>Monto total acordado:</strong> $${montoTotal.toFixed(2)} USD</p>`
         : `<p>El monto se confirmará con administración.</p>`,
@@ -86,18 +93,18 @@ export const onInscripcionCreada = onDocumentCreated(
       plantillas.confirmacionCuerpoHtml ?? "",
     ].filter(Boolean);
 
-    const calendarDescription = [descripcionTour, queLlevar ? `Qué llevar: ${queLlevar}` : ""]
+    const calendarDescription = [descripcionTour, queLlevarSafe ? `Qué llevar: ${queLlevarSafe}` : ""]
       .filter(Boolean)
       .join("\n\n");
 
     await sendEmail({
       to: correo,
-      subject: `Confirmación de inscripción - ${tour.nombre}`,
+      subject: `Confirmación de inscripción - ${tourNombreSafe}`,
       htmlBody: htmlParts.join(""),
       calendar: {
-        title: tour.nombre,
+        title: sanitizeHtmlText(typeof tour.nombre === "string" ? tour.nombre : "Tour"),
         description: calendarDescription || "Tour Patagonia",
-        location: tour.puntoEncuentro ?? "Por confirmar",
+        location: puntoEncuentroSafe,
         start: tour.fechaInicio.toDate(),
         end: tour.fechaFin.toDate(),
       },

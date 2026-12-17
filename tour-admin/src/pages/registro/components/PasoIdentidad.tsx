@@ -1,30 +1,20 @@
 import { Search } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
+import { formatDui } from "@/utils/inputMasks";
+import type { IdentidadEnlaceValues } from "@/utils/validaciones";
+import type { CampoIdentidad, ErroresIdentidad } from "../registroPublicoValidacion";
 
 interface PasoIdentidadProps {
-  identificador: string;
-  identificadorError?: string;
-  secundario: string;
-  needsSecondData: boolean;
+  identidad: IdentidadEnlaceValues;
+  errores: ErroresIdentidad;
   isSubmitting: boolean;
-  onIdentificadorChange: (value: string) => void;
-  onSecundarioChange: (value: string) => void;
+  onChange: (campo: CampoIdentidad, valor: string) => void;
   onSubmit: () => void;
-  onBack: () => void;
+  onStartNew: () => void;
 }
 
-export function PasoIdentidad({
-  identificador,
-  identificadorError,
-  secundario,
-  needsSecondData,
-  isSubmitting,
-  onIdentificadorChange,
-  onSecundarioChange,
-  onSubmit,
-  onBack,
-}: PasoIdentidadProps) {
+export function PasoIdentidad({ identidad, errores, isSubmitting, onChange, onSubmit, onStartNew }: PasoIdentidadProps) {
   return (
     <form
       className="space-y-4"
@@ -36,45 +26,45 @@ export function PasoIdentidad({
     >
       <div className="space-y-1">
         <h2 className="font-heading text-lg text-content outline-none" data-registro-step-heading tabIndex={-1}>
-          {needsSecondData ? "Necesitamos un dato más" : "Empecemos por encontrarte"}
+          Empecemos por encontrarte
         </h2>
         <p className="text-sm text-content-secondary">
-          {needsSecondData
-            ? "Encontramos más de un perfil parecido. Con un segundo dato sabremos cuál es el tuyo."
-            : "Si ya viajaste con nosotros, buscamos tu perfil para no pedirte los datos otra vez. Si es tu primera vez, te pediremos tus datos en el siguiente paso."}
+          Si ya viajaste con nosotros, escribí el DUI y el correo con los que te registraste para no pedirte los datos
+          otra vez. Si es tu primera vez, te pediremos tus datos en el siguiente paso.
         </p>
       </div>
       <Input
         autoComplete="off"
         autoFocus
-        error={identificadorError}
-        hint="Por ejemplo 01234567-8, nombre@ejemplo.com o 7012-3456"
-        inputMode="text"
+        error={errores.dui}
+        hint="Por ejemplo 01234567-8"
+        inputMode="numeric"
         isRequired
-        label="Tu DUI, correo o WhatsApp"
-        name="identificador-registro"
-        onChange={(event) => onIdentificadorChange(event.target.value)}
-        value={identificador}
+        label="Tu DUI"
+        mask={formatDui}
+        name="dui-registro"
+        onChange={(event) => onChange("dui", event.target.value)}
+        value={identidad.dui}
       />
-      {needsSecondData ? (
-        <Input
-          autoComplete="off"
-          hint="Un dato distinto al anterior"
-          label="Segundo dato: DUI o correo"
-          name="identificador-secundario"
-          onChange={(event) => onSecundarioChange(event.target.value)}
-          value={secundario}
-        />
-      ) : null}
-      <div className="flex flex-col-reverse gap-2 sm:flex-row">
-        {needsSecondData ? (
-          <Button className="sm:flex-1" disabled={isSubmitting} onClick={onBack} type="button" variant="secondary">
-            Volver
-          </Button>
-        ) : null}
-        <Button className="w-full sm:flex-1" isLoading={isSubmitting} loadingLabel="Buscando tu perfil..." type="submit">
+      <Input
+        autoComplete="email"
+        error={errores.email}
+        hint="Por ejemplo nombre@ejemplo.com"
+        inputMode="email"
+        isRequired
+        label="Tu correo"
+        name="email-registro"
+        onChange={(event) => onChange("email", event.target.value)}
+        type="email"
+        value={identidad.email}
+      />
+      <div className="flex flex-col gap-2">
+        <Button className="w-full" isLoading={isSubmitting} loadingLabel="Buscando tu perfil..." type="submit">
           <Search aria-hidden="true" size={16} />
           Buscar mi perfil
+        </Button>
+        <Button className="w-full" disabled={isSubmitting} onClick={onStartNew} type="button" variant="secondary">
+          Es mi primera vez: registrarme
         </Button>
       </div>
     </form>

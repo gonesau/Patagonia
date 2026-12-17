@@ -47,3 +47,5 @@ Estados: `pendiente`, `en curso`, `implementado`, `verificado`, `rechazado`.
 | C18 THREAT-MODEL | 3 | (cita invalida del reporte) | Opus | pendiente | | | |
 
 Nota: el hallazgo 14 (vagos/transporte) se atiende parcialmente en C1 y completamente en C13.
+
+Nota C11 (rate limit del registro por link): los contadores viven en la coleccion `registro_rate_limits` (id = sha256 de ruta, IP y ventana; campos `contador` y `expiraEn` Timestamp). Antes del despliegue hay que habilitar una politica TTL de Firestore sobre el campo `expiraEn` de esa coleccion (Firebase Console > Firestore > Time-to-live, o `gcloud firestore fields ttls update expiraEn --collection-group=registro_rate_limits --enable-ttl`); sin ella los documentos no se purgan y solo crece el almacenamiento (el limite sigue funcionando porque el id incluye la ventana). Politica de fallo: las rutas de identidad (`resolver`, `enlazar`) fallan cerrado si el contador no responde y el resto fallan abierto con log de error.

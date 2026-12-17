@@ -8,6 +8,7 @@ import { useDocumentMeta } from "@/hooks/useDocumentMeta";
 import type { DocumentMeta } from "@/utils/documentMeta";
 import { PasoConfirmar } from "./components/PasoConfirmar";
 import { PasoExito } from "./components/PasoExito";
+import { PasoYaInscrito } from "./components/PasoYaInscrito";
 import { PasoFormulario } from "./components/PasoFormulario";
 import { PasoIdentidad } from "./components/PasoIdentidad";
 import { RegistroStepper } from "./components/RegistroStepper";
@@ -15,7 +16,6 @@ import { useRegistroPublico, type PasoRegistro, type TourRegistroResumen } from 
 
 const HITO_POR_PASO: Partial<Record<PasoRegistro, number>> = {
   identidad: 0,
-  desambiguar: 0,
   confirmar: 0,
   formulario: 1,
   exito: 2,
@@ -69,18 +69,14 @@ export function RegistroPublicoPage() {
   const renderPaso = () => {
     switch (registro.paso) {
       case "identidad":
-      case "desambiguar":
         return (
           <PasoIdentidad
-            identificador={registro.identificador}
-            identificadorError={registro.identificadorError}
+            errores={registro.erroresIdentidad}
+            identidad={registro.identidad}
             isSubmitting={registro.isSubmitting}
-            needsSecondData={registro.paso === "desambiguar"}
-            onBack={registro.volverAIdentidad}
-            onIdentificadorChange={registro.setIdentificador}
-            onSecundarioChange={registro.setSecundario}
+            onChange={registro.actualizarIdentidad}
+            onStartNew={registro.abrirFormularioNuevo}
             onSubmit={() => void registro.buscarPerfil()}
-            secundario={registro.secundario}
           />
         );
       case "confirmar":
@@ -91,7 +87,6 @@ export function RegistroPublicoPage() {
             onBack={registro.volverAIdentidad}
             onConfirm={registro.confirmarIdentidad}
             onReject={registro.abrirFormularioNuevo}
-            previewNombre={registro.previewNombre}
           />
         );
       case "formulario":
@@ -109,7 +104,11 @@ export function RegistroPublicoPage() {
           />
         );
       case "exito":
-        return <PasoExito tour={registro.tour} />;
+        return <PasoExito opcionesPago={registro.opcionesPago} token={token} tour={registro.tour} />;
+      case "ya_inscrito":
+        return registro.opcionesPago ? (
+          <PasoYaInscrito opcionesPago={registro.opcionesPago} token={token} tour={registro.tour} />
+        ) : null;
       default:
         return null;
     }

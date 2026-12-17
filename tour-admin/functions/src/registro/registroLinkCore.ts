@@ -3,22 +3,32 @@ import {
   buildSearchPrefixes,
   calcularExpiracionLink,
   camposFaltantesDe,
-  enmascararNombre,
+  enmascararDui,
+  enmascararEmail,
   evaluarToken,
+  extraerCredencialesEnlace,
   mensajeTokenInvalido,
+  MENSAJE_PERFIL_EXISTENTE,
+  MENSAJE_TOUR_NO_DISPONIBLE,
   normalizarDuiRegistro,
   normalizarEmail,
   normalizarTelefonoRegistro,
   parsearIdentificador,
   planificarCompletarRegistro,
-  resolverIdentidad,
+  resolverVinculacion,
+  tourAdmiteRegistro,
+  tourVisibleParaInscrito,
   type CandidatoIdentidad,
   type CodigoRegistro,
+  type CredencialesEnlace,
   type DatosAltaPublica,
   type DecisionRegistro,
   type IdentificadorParseado,
+  type PlanCompletar,
+  type ResultadoResolucion,
   type TokenEstadoAlmacenado,
 } from "../domain/registroIdentidad.js";
+import { registroLogger, type RegistroLogContext, type RegistroLogger } from "./registroLogger.js";
 import {
   construirOpcionesPago,
   esMetodoPagoPreferido,
@@ -45,6 +55,7 @@ export interface TourRegistroDoc {
   fechaInicio: Date;
   cupoMaximo: number;
   cancelado: boolean;
+  eliminado: boolean;
   precioVenta?: number;
   linkPagoWompi?: string;
 }
@@ -70,6 +81,7 @@ export interface VagoRegistroDoc {
   eliminadoDefinitivamente: boolean;
   fechaNacimientoPresente: boolean;
   contactoEmergenciaNombre?: string;
+  contactoEmergenciaRelacion?: string;
   contactoEmergenciaTel?: string;
   restriccionesMedicas?: string;
 }
@@ -110,6 +122,8 @@ export class RegistroNegocioError extends Error {
   }
 }
 
+export type PlanEjecutable = Extract<PlanCompletar, { tipo: "inscribir_existente" | "crear_e_inscribir" }>;
+
 export interface RegistroRepositorio {
   obtenerTour(tourId: string): Promise<TourRegistroDoc | null>;
   crearLink(doc: RegistroLinkDoc): Promise<void>;
@@ -123,12 +137,13 @@ export interface RegistroRepositorio {
   ejecutarCompletar(input: {
     token: string;
     tourId: string;
-    plan: Extract<ReturnType<typeof planificarCompletarRegistro>, { tipo: "inscribir_existente" | "crear_e_inscribir" }>;
+    plan: PlanEjecutable;
     crearVago?: CrearVagoInput;
+    ahora: Date;
   }): Promise<{ vagoId: string; inscripcionId: string }>;
 }
 
-function aCandidato(vago: VagoRegistroDoc): CandidatoIdentidad {
+export function aCandidato(vago: VagoRegistroDoc): CandidatoIdentidad {
   return {
     id: vago.id,
     nombre: vago.nombre,
@@ -137,9 +152,12 @@ function aCandidato(vago: VagoRegistroDoc): CandidatoIdentidad {
     eliminadoDefinitivamente: vago.eliminadoDefinitivamente,
     email: vago.email,
     telefono: vago.telefono,
+    telefonoWhatsapp: vago.telefonoWhatsapp,
     dui: vago.dui,
+    genero: vago.genero,
     fechaNacimientoPresente: vago.fechaNacimientoPresente,
     contactoEmergenciaNombre: vago.contactoEmergenciaNombre,
+    contactoEmergenciaRelacion: vago.contactoEmergenciaRelacion,
     contactoEmergenciaTel: vago.contactoEmergenciaTel,
     restriccionesMedicas: vago.restriccionesMedicas,
   };
@@ -206,11 +224,8 @@ export async function crearLinkRegistro(input: {
   ahora: Date;
 }): Promise<{ token: string; expiraEn: Date; advertenciaCupo: boolean }> {
   const tour = await input.repo.obtenerTour(input.tourId);
-  if (!tour || tour.cancelado) {
+  if (!tour || !tourAdmiteRegistro(tour, input.ahora)) {
     throw new RegistroNegocioError("TOUR_NO_DISPONIBLE", "El tour no admite nuevos links de registro.");
-  }
-  if (tour.fechaInicio.getTime() <= input.ahora.getTime()) {
-    throw new RegistroNegocioError("TOUR_NO_DISPONIBLE", "El tour ya inició. No se puede generar el link.");
   }
   const inscripciones = await input.repo.listarInscripciones(input.tourId);
   const inscritosActivos = inscripciones.filter((item) => item.estado !== "cancelado").length;
@@ -252,8 +267,8 @@ export async function consultarLinkRegistro(input: {
     return { usable: false, motivo: mensajeTokenInvalido(estado) };
   }
   const tour = await input.repo.obtenerTour(link.tourId);
-  if (!tour || tour.cancelado) {
-    return { usable: false, motivo: "Este tour ya no admite inscripciones." };
+  if (!tour || !tourAdmiteRegistro(tour, input.ahora)) {
+    return { usable: false, motivo: MENSAJE_TOUR_NO_DISPONIBLE };
   }
   return {
     usable: true,
@@ -278,7 +293,7 @@ async function consultarLinkUsado(repo: RegistroRepositorio, link: RegistroLinkD
     return { usable: false as const, motivo: motivoUsado };
   }
   const tour = await repo.obtenerTour(link.tourId);
-  if (!tour || tour.cancelado) {
+  if (!tour || !tourVisibleParaInscrito(tour)) {
     return { usable: false as const, motivo: "Este tour fue cancelado. La administración te contactará." };
   }
   return {
@@ -326,51 +341,89 @@ async function candidatosDe(
   return principales.filter((item) => refuerzo.has(item.id));
 }
 
+// Ambas consultas se ejecutan siempre para que el costo no delate si el DUI o el correo existen por separado.
+async function candidatosDeEnlace(
+  repo: RegistroRepositorio,
+  credenciales: CredencialesEnlace | null,
+): Promise<VagoRegistroDoc[]> {
+  if (!credenciales) {
+    return [];
+  }
+  const [porDui, porEmail] = await Promise.all([
+    repo.buscarCandidatos({ tipo: "dui", valor: credenciales.dui }),
+    repo.buscarCandidatos({ tipo: "email", valor: credenciales.email }),
+  ]);
+  const idsPorEmail = new Set(porEmail.map((item) => item.id));
+  return porDui.filter((item) => idsPorEmail.has(item.id));
+}
+
+interface IdentificadoresParseados {
+  principal: IdentificadorParseado | null;
+  secundario: IdentificadorParseado | null;
+  esSecundarioInvalido: boolean;
+}
+
+function parsearIdentificadores(identificador: string, identificadorSecundario?: string): IdentificadoresParseados {
+  const hayTextoSecundario = Boolean(identificadorSecundario?.trim());
+  const secundario = hayTextoSecundario ? parsearIdentificador(identificadorSecundario ?? "") : null;
+  return {
+    principal: parsearIdentificador(identificador),
+    secundario,
+    esSecundarioInvalido: hayTextoSecundario && !secundario,
+  };
+}
+
+function contextoDeLog(tourId: string, credenciales: CredencialesEnlace | null): RegistroLogContext {
+  return {
+    tourId,
+    dui: credenciales ? enmascararDui(credenciales.dui) : undefined,
+    email: credenciales ? enmascararEmail(credenciales.email) : undefined,
+  };
+}
+
+async function exigirTourAdmiteRegistro(repo: RegistroRepositorio, tourId: string, ahora: Date): Promise<void> {
+  const tour = await repo.obtenerTour(tourId);
+  if (!tour || !tourAdmiteRegistro(tour, ahora)) {
+    throw new RegistroNegocioError("TOUR_NO_DISPONIBLE", MENSAJE_TOUR_NO_DISPONIBLE);
+  }
+}
+
+export type ResolucionIdentidadRegistro = { resultado: "invalido"; mensaje: string } | ResultadoResolucion;
+
 export async function resolverIdentidadRegistro(input: {
   repo: RegistroRepositorio;
   token: string;
   identificador: string;
   identificadorSecundario?: string;
   ahora: Date;
-}): Promise<
-  | { resultado: "invalido"; mensaje: string }
-  | { resultado: "ninguno" }
-  | { resultado: "unico"; previewNombre: string; camposFaltantes: string[] }
-  | { resultado: "ambiguo"; mensaje: string }
-> {
-  assertTokenUsable(await input.repo.obtenerLink(input.token), input.ahora);
-  const principal = parsearIdentificador(input.identificador);
-  const secundario = input.identificadorSecundario?.trim()
-    ? parsearIdentificador(input.identificadorSecundario)
-    : null;
-  if (!principal || (input.identificadorSecundario?.trim() && !secundario)) {
-    return { resultado: "invalido", mensaje: "Ingresá un DUI, correo o WhatsApp válido." };
+  logger?: RegistroLogger;
+}): Promise<ResolucionIdentidadRegistro> {
+  const logger = input.logger ?? registroLogger;
+  const link = assertTokenUsable(await input.repo.obtenerLink(input.token), input.ahora);
+  await exigirTourAdmiteRegistro(input.repo, link.tourId, input.ahora);
+  const identificadores = parsearIdentificadores(input.identificador, input.identificadorSecundario);
+  if (!identificadores.principal || identificadores.esSecundarioInvalido) {
+    return { resultado: "invalido", mensaje: "Ingresá tu DUI y tu correo válidos." };
   }
-  const candidatos = (await candidatosDe(input.repo, principal, secundario)).map(aCandidato);
-  const resueltos = resolverIdentidad(principal, candidatos);
-
-  if (resueltos.resultado === "invalido") {
-    return { resultado: "invalido", mensaje: "Ingresá un DUI, correo o WhatsApp válido." };
-  }
-  if (resueltos.resultado === "ninguno") {
-    return { resultado: "ninguno" };
-  }
-  if (resueltos.resultado === "ambiguo") {
-    return {
-      resultado: "ambiguo",
-      mensaje: secundario
-        ? "No pudimos identificarte con seguridad. Contactá a administración."
-        : "Necesitamos un segundo dato: DUI o correo.",
-    };
-  }
-  return {
-    resultado: "unico",
-    previewNombre: resueltos.previewNombre,
-    camposFaltantes: resueltos.camposFaltantes,
-  };
+  const credenciales = extraerCredencialesEnlace(identificadores.principal, identificadores.secundario);
+  const candidatos = (await candidatosDeEnlace(input.repo, credenciales)).map(aCandidato);
+  const resolucion = resolverVinculacion(credenciales, candidatos);
+  logger.info("registro.resolver_identidad", {
+    ...contextoDeLog(link.tourId, credenciales),
+    resultado: resolucion.resultado,
+  });
+  return resolucion;
 }
 
-export async function completarRegistroLink(input: {
+export type ResultadoCompletarRegistro =
+  | { ok: true; opcionesPago: OpcionesPago }
+  | { ok: false; codigo: CodigoRegistro; mensaje: string };
+
+function fallo(codigo: CodigoRegistro, mensaje: string): ResultadoCompletarRegistro {
+  return { ok: false, codigo, mensaje };
+}
+
+interface EntradaCompletar {
   repo: RegistroRepositorio;
   token: string;
   identificador: string;
@@ -378,57 +431,77 @@ export async function completarRegistroLink(input: {
   decision: DecisionRegistro;
   datos: DatosAltaPublica;
   ahora: Date;
-}): Promise<
-  { ok: true; opcionesPago: OpcionesPago } | { ok: false; codigo: CodigoRegistro; mensaje: string; previewNombre?: string }
-> {
-  const link = await input.repo.obtenerLink(input.token);
-  const tokenEstado = link
-    ? evaluarToken({ estado: link.estado, expiraEn: link.expiraEn, ahora: input.ahora })
-    : "expirado";
-  if (!link) {
-    return { ok: false, codigo: "TOKEN_INVALIDO", mensaje: "Este enlace no es válido." };
-  }
-  const tour = await input.repo.obtenerTour(link.tourId);
-  if (!tour) {
-    return { ok: false, codigo: "TOUR_NO_DISPONIBLE", mensaje: "Este tour ya no admite inscripciones." };
-  }
-  const principal = parsearIdentificador(input.identificador);
-  const secundario = input.identificadorSecundario?.trim()
-    ? parsearIdentificador(input.identificadorSecundario)
-    : null;
-  const candidatos = principal ? (await candidatosDe(input.repo, principal, secundario)).map(aCandidato) : [];
+  logger?: RegistroLogger;
+}
+
+async function planificarDesdeRepositorio(
+  input: EntradaCompletar,
+  link: RegistroLinkDoc,
+  tour: TourRegistroDoc,
+  credenciales: CredencialesEnlace | null,
+): Promise<PlanCompletar> {
+  const identificadores = parsearIdentificadores(input.identificador, input.identificadorSecundario);
+  const esEnlace = input.decision === "enlazar";
+  const vagos = esEnlace
+    ? await candidatosDeEnlace(input.repo, credenciales)
+    : identificadores.principal
+      ? await candidatosDe(input.repo, identificadores.principal, identificadores.secundario)
+      : [];
   const inscripciones = await input.repo.listarInscripciones(link.tourId);
-  const plan = planificarCompletarRegistro({
-    tokenEstado: link ? tokenEstado : "expirado",
+  return planificarCompletarRegistro({
+    tokenEstado: evaluarToken({ estado: link.estado, expiraEn: link.expiraEn, ahora: input.ahora }),
     inscritosActivos: inscripciones.filter((item) => item.estado !== "cancelado").length,
     cupoMaximo: tour.cupoMaximo,
-    tourCancelado: tour.cancelado,
-    identificador: principal,
-    candidatos,
+    tourDisponible: tourAdmiteRegistro(tour, input.ahora),
+    identificador: identificadores.principal,
+    credencialesEnlace: credenciales,
+    candidatos: vagos.map(aCandidato),
     decision: input.decision,
     datos: input.datos,
     inscripciones,
+    ahora: input.ahora,
   });
+}
+
+function credencialesDeEnlace(input: EntradaCompletar): CredencialesEnlace | null {
+  if (input.decision !== "enlazar") {
+    return null;
+  }
+  const identificadores = parsearIdentificadores(input.identificador, input.identificadorSecundario);
+  return extraerCredencialesEnlace(identificadores.principal, identificadores.secundario);
+}
+
+export async function completarRegistroLink(input: EntradaCompletar): Promise<ResultadoCompletarRegistro> {
+  const logger = input.logger ?? registroLogger;
+  const link = await input.repo.obtenerLink(input.token);
+  if (!link) {
+    return fallo("TOKEN_INVALIDO", "Este enlace no es válido.");
+  }
+  const tour = await input.repo.obtenerTour(link.tourId);
+  if (!tour) {
+    return fallo("TOUR_NO_DISPONIBLE", MENSAJE_TOUR_NO_DISPONIBLE);
+  }
+  const credenciales = credencialesDeEnlace(input);
+  const contexto = contextoDeLog(link.tourId, credenciales);
+  const plan = await planificarDesdeRepositorio(input, link, tour, credenciales);
 
   if (plan.tipo === "error") {
-    return { ok: false, codigo: plan.codigo, mensaje: plan.mensaje };
+    logger.warn("registro.completar.rechazado", { ...contexto, decision: input.decision, codigo: plan.codigo });
+    return fallo(plan.codigo, plan.mensaje);
   }
   if (plan.tipo === "requiere_confirmacion") {
-    return {
-      ok: false,
-      codigo: "REQUIERE_CONFIRMACION",
-      mensaje: `Ya existe un perfil: ${plan.previewNombre}. Confirmá si sos esa persona.`,
-      previewNombre: plan.previewNombre,
-    };
+    logger.warn("registro.completar.perfil_existente", { ...contexto, decision: input.decision });
+    return fallo("REQUIERE_CONFIRMACION", MENSAJE_PERFIL_EXISTENTE);
   }
 
-  const crearVago = plan.tipo === "crear_e_inscribir" ? prefijarDatos(plan.datos) : undefined;
   await input.repo.ejecutarCompletar({
     token: input.token,
     tourId: link.tourId,
     plan,
-    crearVago,
+    crearVago: plan.tipo === "crear_e_inscribir" ? prefijarDatos(plan.datos) : undefined,
+    ahora: input.ahora,
   });
+  logger.info("registro.completar.exitoso", { ...contexto, decision: input.decision });
   return { ok: true, opcionesPago: construirOpcionesPago({ tour, datos: await datosPagoSeguros(input.repo) }) };
 }
 
@@ -447,4 +520,4 @@ export function resumenLink(link: RegistroLinkDoc, ahora: Date): {
   };
 }
 
-export { camposFaltantesDe, enmascararNombre };
+export { camposFaltantesDe };

@@ -2,15 +2,19 @@ import { HttpsError } from "firebase-functions/v2/https";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { RegistroNegocioError } from "../registro/registroLinkCore.js";
 import type { CodigoRegistro } from "../domain/registroIdentidad.js";
-import { permitirIntento } from "../domain/registroIdentidad.js";
-
-const intentos = new Map<string, { count: number; resetAt: number }>();
-
-export async function exigirAdmin(request: CallableRequest): Promise<string> {
-  const { assertCallablePermission } = await import("../shared/authorization.js");
-  const { uid } = await assertCallablePermission(request, "tours", "update");
-  return uid;
-}
+import {
+  MENSAJE_PERFIL_EXISTENTE,
+  MENSAJE_TOUR_NO_DISPONIBLE,
+  MENSAJE_VINCULACION_FALLIDA,
+} from "../domain/registroIdentidad.js";
+import { firestoreRateLimitRepository } from "../registro/rateLimitRepository.js";
+import { registroLogger } from "../registro/registroLogger.js";
+import {
+  crearLimitadorRegistro,
+  RateLimitRechazoError,
+  type LimitadorRegistro,
+  type RutaRegistro,
+} from "../registro/registroRateLimiter.js";
 
 export function aHttpsError(error: unknown): HttpsError {
   if (error instanceof HttpsError) {
@@ -36,9 +40,8 @@ function esCodigo(value: string): value is CodigoRegistro {
     value === "IDENTIFICADOR_INVALIDO" ||
     value === "REQUIERE_CONFIRMACION" ||
     value === "AMBIGUO" ||
-    value === "DUI_EN_USO" ||
-    value === "EMAIL_EN_USO" ||
     value === "DATOS_INVALIDOS" ||
+    value === "VINCULACION_FALLIDA" ||
     value === "TOUR_NO_DISPONIBLE"
   );
 }
@@ -63,31 +66,40 @@ function mensajeDeCodigo(codigo: CodigoRegistro): string {
   if (codigo === "YA_INSCRITO") {
     return "Ya estás inscrito en este tour.";
   }
-  if (codigo === "DUI_EN_USO") {
-    return "Ese DUI ya está registrado. Confirmá si sos esa persona.";
+  if (codigo === "REQUIERE_CONFIRMACION") {
+    return MENSAJE_PERFIL_EXISTENTE;
   }
-  if (codigo === "EMAIL_EN_USO") {
-    return "Ese correo ya está registrado. Confirmá si sos esa persona.";
+  if (codigo === "VINCULACION_FALLIDA") {
+    return MENSAJE_VINCULACION_FALLIDA;
+  }
+  if (codigo === "TOUR_NO_DISPONIBLE") {
+    return MENSAJE_TOUR_NO_DISPONIBLE;
   }
   return "No fue posible completar el registro.";
 }
 
-export function consumirRateLimit(clave: string, ahora = Date.now()): void {
-  const ventana = intentos.get(clave);
-  if (!ventana || ventana.resetAt <= ahora) {
-    intentos.set(clave, { count: 1, resetAt: ahora + 10 * 60 * 1000 });
-    return;
+const limitadorPorDefecto = crearLimitadorRegistro({ repo: firestoreRateLimitRepository, logger: registroLogger });
+
+export async function exigirRateLimit(
+  request: CallableRequest,
+  ruta: RutaRegistro,
+  limitador: LimitadorRegistro = limitadorPorDefecto,
+): Promise<void> {
+  try {
+    await limitador.consumir(ruta, ipDe(request));
+  } catch (error) {
+    throw aHttpsErrorDeRateLimit(error);
   }
-  if (!permitirIntento(ventana.count)) {
-    throw new HttpsError("resource-exhausted", "Demasiados intentos. Esperá unos minutos.");
-  }
-  ventana.count += 1;
 }
 
-export function ipDe(request: CallableRequest): string {
-  const forwarded = request.rawRequest?.headers?.["x-forwarded-for"];
-  if (typeof forwarded === "string" && forwarded.trim()) {
-    return forwarded.split(",")[0]?.trim() ?? "desconocida";
+function aHttpsErrorDeRateLimit(error: unknown): HttpsError {
+  if (error instanceof RateLimitRechazoError && error.motivo === "no_disponible") {
+    return new HttpsError("unavailable", "El servicio no está disponible por el momento. Intentá nuevamente.");
   }
+  return new HttpsError("resource-exhausted", "Demasiados intentos. Esperá unos minutos.");
+}
+
+// request.ip lo resuelve Express segun la configuracion de proxy de Cloud Functions; no se lee X-Forwarded-For crudo porque es falsificable.
+export function ipDe(request: CallableRequest): string {
   return request.rawRequest?.ip ?? "desconocida";
 }

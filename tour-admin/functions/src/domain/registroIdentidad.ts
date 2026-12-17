@@ -1,6 +1,4 @@
 export const REGISTRO_LINK_VIGENCIA_MS = 7 * 24 * 60 * 60 * 1000;
-export const REGISTRO_RATE_LIMIT = 8;
-
 export type IdentificadorTipo = "dui" | "email" | "telefono";
 export type TokenEstadoAlmacenado = "pendiente" | "usado" | "revocado";
 export type TokenEstadoEfectivo = "valido" | "usado" | "revocado" | "expirado";
@@ -19,18 +17,30 @@ export interface CandidatoIdentidad {
   eliminadoDefinitivamente: boolean;
   email?: string;
   telefono?: string;
+  telefonoWhatsapp?: string;
   dui?: string;
+  genero?: string;
   fechaNacimientoPresente: boolean;
   contactoEmergenciaNombre?: string;
+  contactoEmergenciaRelacion?: string;
   contactoEmergenciaTel?: string;
   restriccionesMedicas?: string;
 }
 
+export interface CredencialesEnlace {
+  dui: string;
+  email: string;
+}
+
+export interface TourParaRegistro {
+  cancelado: boolean;
+  eliminado: boolean;
+  fechaInicio: Date;
+}
+
 export type ResultadoResolucion =
-  | { resultado: "invalido" }
-  | { resultado: "ninguno"; identificador: IdentificadorParseado }
-  | { resultado: "unico"; previewNombre: string; camposFaltantes: string[] }
-  | { resultado: "ambiguo" };
+  | { resultado: "ninguno" }
+  | { resultado: "unico"; camposFaltantes: string[] };
 
 export type CodigoRegistro =
   | "TOKEN_USADO"
@@ -42,10 +52,42 @@ export type CodigoRegistro =
   | "IDENTIFICADOR_INVALIDO"
   | "REQUIERE_CONFIRMACION"
   | "AMBIGUO"
-  | "DUI_EN_USO"
-  | "EMAIL_EN_USO"
   | "DATOS_INVALIDOS"
+  | "VINCULACION_FALLIDA"
   | "TOUR_NO_DISPONIBLE";
+
+export const MENSAJE_VINCULACION_FALLIDA =
+  "No pudimos verificar tus datos. Revisá tu DUI y tu correo, o contactá a administración.";
+export const MENSAJE_TOUR_NO_DISPONIBLE = "Este tour ya no admite inscripciones.";
+export const MENSAJE_PERFIL_EXISTENTE =
+  "Ya existe un perfil con esos datos. Para continuar, ingresá tu DUI y tu correo registrados.";
+
+const LONGITUD_MAXIMA_EMAIL = 254;
+const LONGITUD_MAXIMA_IDENTIFICADOR = 254;
+const ANIO_MINIMO_NACIMIENTO = 1900;
+
+interface LimiteTexto {
+  campo: keyof DatosAltaPublica;
+  etiqueta: string;
+  maximo: number;
+  permiteSaltos: boolean;
+}
+
+const LIMITES_TEXTO: readonly LimiteTexto[] = [
+  { campo: "nombre", etiqueta: "El nombre", maximo: 80, permiteSaltos: false },
+  { campo: "apellido", etiqueta: "El apellido", maximo: 80, permiteSaltos: false },
+  { campo: "genero", etiqueta: "El género", maximo: 30, permiteSaltos: false },
+  { campo: "contactoEmergenciaNombre", etiqueta: "El contacto de emergencia", maximo: 100, permiteSaltos: false },
+  { campo: "contactoEmergenciaRelacion", etiqueta: "La relación de emergencia", maximo: 50, permiteSaltos: false },
+  { campo: "restriccionesMedicas", etiqueta: "Las restricciones médicas", maximo: 1000, permiteSaltos: true },
+];
+
+const CAMPO_BASE_DE_PARCHE: Readonly<Record<string, string>> = {
+  emailNormalizado: "email",
+  telefonoNormalizado: "telefono",
+  telefonoWhatsappNormalizado: "telefonoWhatsapp",
+  duiNormalizado: "dui",
+};
 
 export interface DatosAltaPublica {
   nombre: string;
@@ -64,10 +106,11 @@ export interface DatosAltaPublica {
 
 export type PlanCompletar =
   | { tipo: "error"; codigo: CodigoRegistro; mensaje: string; consumirToken: false }
-  | { tipo: "requiere_confirmacion"; previewNombre: string; consumirToken: false }
+  | { tipo: "requiere_confirmacion"; consumirToken: false }
   | {
       tipo: "inscribir_existente";
       vagoId: string;
+      credenciales: CredencialesEnlace;
       parches: Record<string, string>;
       consumirToken: true;
     }
@@ -100,17 +143,29 @@ export function normalizarDuiRegistro(value: string): string | null {
   return digits;
 }
 
+// Perfiles antiguos pudieron guardar el DUI con guion (01234567-8); la unicidad debe cubrir ambas formas.
+export function variantesDuiAlmacenado(duiNormalizado: string): string[] {
+  if (duiNormalizado.length !== 9) {
+    return [duiNormalizado];
+  }
+  return [duiNormalizado, `${duiNormalizado.slice(0, 8)}-${duiNormalizado.slice(8)}`];
+}
+
+export function esEmailRegistroValido(raw: string): boolean {
+  if (/[\r\n]/.test(raw)) {
+    return false;
+  }
+  const email = normalizarEmail(raw);
+  return email.length <= LONGITUD_MAXIMA_EMAIL && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+}
+
 export function parsearIdentificador(raw: string): IdentificadorParseado | null {
   const trimmed = raw.trim();
-  if (!trimmed) {
+  if (!trimmed || trimmed.length > LONGITUD_MAXIMA_IDENTIFICADOR) {
     return null;
   }
   if (trimmed.includes("@")) {
-    const email = normalizarEmail(trimmed);
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-      return null;
-    }
-    return { tipo: "email", valor: email };
+    return esEmailRegistroValido(raw) ? { tipo: "email", valor: normalizarEmail(trimmed) } : null;
   }
   const digits = soloDigitos(trimmed);
   if (digits.length === 9) {
@@ -131,15 +186,6 @@ export function camposConsultaIdentidad(tipo: IdentificadorTipo): string[] {
     return ["telefono", "telefonoNormalizado", "telefonoWhatsapp", "telefonoWhatsappNormalizado"];
   }
   return ["dui", "duiNormalizado"];
-}
-
-export function enmascararNombre(nombre: string, apellido: string): string {
-  const primerNombre = nombre.trim().split(/\s+/)[0] ?? "";
-  const inicial = apellido.trim().charAt(0).toUpperCase();
-  if (!primerNombre) {
-    return "Viajero registrado";
-  }
-  return inicial ? `${primerNombre} ${inicial}.` : primerNombre;
 }
 
 export function camposFaltantesDe(candidato: CandidatoIdentidad): string[] {
@@ -169,27 +215,68 @@ export function esCandidatoActivo(candidato: CandidatoIdentidad): boolean {
   return candidato.activo && !candidato.eliminadoDefinitivamente;
 }
 
-export function resolverIdentidad(
-  identificador: IdentificadorParseado | null,
+export function extraerCredencialesEnlace(
+  primero: IdentificadorParseado | null,
+  segundo: IdentificadorParseado | null,
+): CredencialesEnlace | null {
+  const identificadores = [primero, segundo];
+  const dui = identificadores.find((item) => item?.tipo === "dui");
+  const email = identificadores.find((item) => item?.tipo === "email");
+  if (!dui || !email) {
+    return null;
+  }
+  return { dui: dui.valor, email: email.valor };
+}
+
+export function coincideCredenciales(candidato: CandidatoIdentidad, credenciales: CredencialesEnlace): boolean {
+  const duiCandidato = normalizarDuiRegistro(candidato.dui ?? "");
+  const emailCandidato = normalizarEmail(candidato.email ?? "");
+  return duiCandidato === credenciales.dui && emailCandidato === credenciales.email;
+}
+
+export function buscarCoincidenciasEnlace(
+  candidatos: CandidatoIdentidad[],
+  credenciales: CredencialesEnlace,
+): CandidatoIdentidad[] {
+  const coincidentes = candidatos
+    .filter(esCandidatoActivo)
+    .filter((candidato) => coincideCredenciales(candidato, credenciales));
+  return Array.from(new Map(coincidentes.map((item) => [item.id, item])).values());
+}
+
+export function resolverVinculacion(
+  credenciales: CredencialesEnlace | null,
   candidatos: CandidatoIdentidad[],
 ): ResultadoResolucion {
-  if (!identificador) {
-    return { resultado: "invalido" };
+  const coincidencias = credenciales ? buscarCoincidenciasEnlace(candidatos, credenciales) : [];
+  if (coincidencias.length !== 1) {
+    return { resultado: "ninguno" };
   }
-  const activos = candidatos.filter(esCandidatoActivo);
-  const unicos = new Map(activos.map((item) => [item.id, item]));
-  if (unicos.size === 0) {
-    return { resultado: "ninguno", identificador };
-  }
-  if (unicos.size > 1) {
-    return { resultado: "ambiguo" };
-  }
-  const unico = Array.from(unicos.values())[0];
   return {
     resultado: "unico",
-    previewNombre: enmascararNombre(unico.nombre, unico.apellido),
-    camposFaltantes: camposFaltantesDe(unico),
+    camposFaltantes: camposFaltantesDe(coincidencias[0]),
   };
+}
+
+export function enmascararDui(dui: string): string {
+  const digitos = soloDigitos(dui);
+  return digitos.length < 4 ? "***" : `${"*".repeat(digitos.length - 2)}${digitos.slice(-2)}`;
+}
+
+export function enmascararEmail(email: string): string {
+  const indiceArroba = email.indexOf("@");
+  if (indiceArroba < 1) {
+    return "***";
+  }
+  return `${email.charAt(0)}***${email.slice(indiceArroba)}`;
+}
+
+export function tourAdmiteRegistro(tour: TourParaRegistro, ahora: Date): boolean {
+  return !tour.cancelado && !tour.eliminado && tour.fechaInicio.getTime() > ahora.getTime();
+}
+
+export function tourVisibleParaInscrito(tour: Pick<TourParaRegistro, "cancelado" | "eliminado">): boolean {
+  return !tour.cancelado && !tour.eliminado;
 }
 
 export function calcularExpiracionLink(creadoEn: Date, fechaInicioTour: Date): Date {
@@ -242,76 +329,97 @@ export function yaInscritoEnTour(vagoId: string, inscripciones: Array<{ vagoId: 
   return inscripciones.some((item) => item.vagoId === vagoId && item.estado !== "cancelado");
 }
 
-export function permitirIntento(intentosEnVentana: number, limite = REGISTRO_RATE_LIMIT): boolean {
-  return intentosEnVentana < limite;
+function estaVacio(value: string | undefined): boolean {
+  return !value?.trim();
+}
+
+function parcheSiVacio(
+  actual: string | undefined,
+  nuevo: string | null | undefined,
+  claves: string[],
+): Record<string, string> {
+  if (!estaVacio(actual) || !nuevo) {
+    return {};
+  }
+  return Object.fromEntries(claves.map((clave) => [clave, nuevo]));
 }
 
 export function parchesCamposVacios(
   candidato: CandidatoIdentidad,
   datos: Partial<DatosAltaPublica>,
 ): Record<string, string> {
-  const parches: Record<string, string> = {};
   const email = datos.email?.trim() ? normalizarEmail(datos.email) : "";
   const telefono = datos.telefono?.trim() ? normalizarTelefonoRegistro(datos.telefono) : null;
   const dui = datos.dui?.trim() ? normalizarDuiRegistro(datos.dui) : null;
   const whatsapp = datos.telefonoWhatsapp?.trim() ? normalizarTelefonoRegistro(datos.telefonoWhatsapp) : null;
+  const telefonoEmergencia = datos.contactoEmergenciaTel?.trim()
+    ? normalizarTelefonoRegistro(datos.contactoEmergenciaTel)
+    : null;
+  const fechaActual = candidato.fechaNacimientoPresente ? "presente" : undefined;
 
-  if (!candidato.email?.trim() && email) {
-    parches.email = email;
-    parches.emailNormalizado = email;
-  }
-  if (!candidato.telefono?.trim() && telefono) {
-    parches.telefono = telefono;
-    parches.telefonoNormalizado = telefono;
-  }
-  if (!candidato.dui?.trim() && dui) {
-    parches.dui = dui;
-    parches.duiNormalizado = dui;
-  }
-  if (whatsapp) {
-    parches.telefonoWhatsapp = whatsapp;
-    parches.telefonoWhatsappNormalizado = whatsapp;
-  }
-  if (!candidato.contactoEmergenciaNombre?.trim() && datos.contactoEmergenciaNombre?.trim()) {
-    parches.contactoEmergenciaNombre = datos.contactoEmergenciaNombre.trim();
-  }
-  if (!candidato.contactoEmergenciaTel?.trim() && datos.contactoEmergenciaTel?.trim()) {
-    const tel = normalizarTelefonoRegistro(datos.contactoEmergenciaTel);
-    if (tel) {
-      parches.contactoEmergenciaTel = tel;
-    }
-  }
-  if (!candidato.fechaNacimientoPresente && datos.fechaNacimiento?.trim()) {
-    parches.fechaNacimiento = datos.fechaNacimiento.trim();
-  }
-  if (!candidato.restriccionesMedicas?.trim() && datos.restriccionesMedicas?.trim()) {
-    parches.restriccionesMedicas = datos.restriccionesMedicas.trim();
-  }
-  if (datos.contactoEmergenciaRelacion?.trim()) {
-    parches.contactoEmergenciaRelacion = datos.contactoEmergenciaRelacion.trim();
-  }
-  if (datos.genero?.trim()) {
-    parches.genero = datos.genero.trim();
-  }
-  return parches;
+  return {
+    ...parcheSiVacio(candidato.email, email, ["email", "emailNormalizado"]),
+    ...parcheSiVacio(candidato.telefono, telefono, ["telefono", "telefonoNormalizado"]),
+    ...parcheSiVacio(candidato.dui, dui, ["dui", "duiNormalizado"]),
+    ...parcheSiVacio(candidato.telefonoWhatsapp, whatsapp, ["telefonoWhatsapp", "telefonoWhatsappNormalizado"]),
+    ...parcheSiVacio(candidato.contactoEmergenciaNombre, datos.contactoEmergenciaNombre?.trim(), [
+      "contactoEmergenciaNombre",
+    ]),
+    ...parcheSiVacio(candidato.contactoEmergenciaRelacion, datos.contactoEmergenciaRelacion?.trim(), [
+      "contactoEmergenciaRelacion",
+    ]),
+    ...parcheSiVacio(candidato.contactoEmergenciaTel, telefonoEmergencia, ["contactoEmergenciaTel"]),
+    ...parcheSiVacio(fechaActual, datos.fechaNacimiento?.trim(), ["fechaNacimiento"]),
+    ...parcheSiVacio(candidato.restriccionesMedicas, datos.restriccionesMedicas?.trim(), ["restriccionesMedicas"]),
+    ...parcheSiVacio(candidato.genero, datos.genero?.trim(), ["genero"]),
+  };
 }
 
-export function validarAltaPublica(datos: DatosAltaPublica): string | null {
-  if (!datos.nombre.trim() || !datos.apellido.trim()) {
-    return "Nombre y apellido son obligatorios.";
+export function filtrarParchesSobreVacios(
+  documentoActual: Record<string, unknown>,
+  parches: Record<string, string>,
+): Record<string, string> {
+  const entradasPermitidas = Object.entries(parches).filter(([clave]) => {
+    const campoBase = CAMPO_BASE_DE_PARCHE[clave] ?? clave;
+    const valorActual = documentoActual[campoBase];
+    return valorActual === undefined || valorActual === null || (typeof valorActual === "string" && !valorActual.trim());
+  });
+  return Object.fromEntries(entradasPermitidas);
+}
+
+export function esFechaNacimientoValida(value: string, ahora: Date): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
   }
-  const email = datos.email?.trim() ? normalizarEmail(datos.email) : "";
-  if (!datos.telefono?.trim()) {
-    return "El teléfono es obligatorio para poder contactarte.";
+  const fecha = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(fecha.getTime()) || fecha.toISOString().slice(0, 10) !== value) {
+    return false;
   }
-  if (!normalizarTelefonoRegistro(datos.telefono)) {
-    return "Revisá el teléfono: escribí 8 dígitos, por ejemplo 7012-3456.";
+  return fecha.getUTCFullYear() >= ANIO_MINIMO_NACIMIENTO && fecha.getTime() <= ahora.getTime();
+}
+
+function validarTextosLimitados(datos: Partial<DatosAltaPublica>): string | null {
+  for (const limite of LIMITES_TEXTO) {
+    const valor = datos[limite.campo] ?? "";
+    if (valor.trim().length > limite.maximo) {
+      return `${limite.etiqueta} es demasiado largo.`;
+    }
+    if (!limite.permiteSaltos && /[\r\n]/.test(valor)) {
+      return `${limite.etiqueta} contiene caracteres no permitidos.`;
+    }
   }
-  if (datos.email?.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  return null;
+}
+
+export function validarCamposOpcionales(datos: Partial<DatosAltaPublica>, ahora: Date): string | null {
+  if (datos.email?.trim() && !esEmailRegistroValido(datos.email)) {
     return "Revisá el correo: debe tener el formato nombre@ejemplo.com.";
   }
   if (datos.dui?.trim() && !normalizarDuiRegistro(datos.dui)) {
     return "Revisá el DUI: son 9 dígitos, por ejemplo 01234567-8.";
+  }
+  if (datos.telefono?.trim() && !normalizarTelefonoRegistro(datos.telefono)) {
+    return "Revisá el teléfono: escribí 8 dígitos, por ejemplo 7012-3456.";
   }
   if (datos.telefonoWhatsapp?.trim() && !normalizarTelefonoRegistro(datos.telefonoWhatsapp)) {
     return "Revisá el WhatsApp: escribí 8 dígitos, por ejemplo 7012-3456.";
@@ -319,149 +427,112 @@ export function validarAltaPublica(datos: DatosAltaPublica): string | null {
   if (datos.contactoEmergenciaTel?.trim() && !normalizarTelefonoRegistro(datos.contactoEmergenciaTel)) {
     return "Revisá el teléfono de emergencia: escribí 8 dígitos.";
   }
-  return null;
+  if (datos.fechaNacimiento?.trim() && !esFechaNacimientoValida(datos.fechaNacimiento.trim(), ahora)) {
+    return "Revisá la fecha de nacimiento.";
+  }
+  return validarTextosLimitados(datos);
+}
+
+export function validarAltaPublica(datos: DatosAltaPublica, ahora: Date): string | null {
+  if (!datos.nombre.trim() || !datos.apellido.trim()) {
+    return "Nombre y apellido son obligatorios.";
+  }
+  if (!datos.telefono?.trim()) {
+    return "El teléfono es obligatorio para poder contactarte.";
+  }
+  return validarCamposOpcionales(datos, ahora);
 }
 
 function candidatoUnico(candidatos: CandidatoIdentidad[]): CandidatoIdentidad | null {
-  const activos = candidatos.filter(esCandidatoActivo);
-  const unicos = new Map(activos.map((item) => [item.id, item]));
-  if (unicos.size !== 1) {
-    return null;
-  }
-  return Array.from(unicos.values())[0];
+  const unicos = new Map(candidatos.filter(esCandidatoActivo).map((item) => [item.id, item]));
+  return unicos.size === 1 ? Array.from(unicos.values())[0] : null;
 }
 
-export function planificarCompletarRegistro(input: {
+type EntradaPlan = {
   tokenEstado: TokenEstadoEfectivo;
   inscritosActivos: number;
   cupoMaximo: number;
-  tourCancelado: boolean;
+  tourDisponible: boolean;
   identificador: IdentificadorParseado | null;
+  credencialesEnlace: CredencialesEnlace | null;
   candidatos: CandidatoIdentidad[];
   decision: DecisionRegistro;
   datos: DatosAltaPublica;
   inscripciones: Array<{ vagoId: string; estado: string }>;
-}): PlanCompletar {
-  if (input.tokenEstado !== "valido") {
-    const estado = input.tokenEstado;
-    return {
-      tipo: "error",
-      codigo: codigoTokenInvalido(estado),
-      mensaje: mensajeTokenInvalido(estado),
-      consumirToken: false,
-    };
-  }
-  if (input.tourCancelado) {
-    return {
-      tipo: "error",
-      codigo: "TOUR_NO_DISPONIBLE",
-      mensaje: "Este tour ya no admite inscripciones.",
-      consumirToken: false,
-    };
-  }
-  if (!puedeCompletarPorCupo(input.inscritosActivos, input.cupoMaximo)) {
-    return {
-      tipo: "error",
-      codigo: "SIN_CUPO",
-      mensaje: "No hay cupos disponibles para este tour.",
-      consumirToken: false,
-    };
-  }
-  if (!input.identificador) {
-    return {
-      tipo: "error",
-      codigo: "IDENTIFICADOR_INVALIDO",
-      mensaje: "Ingresá un DUI, correo o WhatsApp válido.",
-      consumirToken: false,
-    };
-  }
+  ahora: Date;
+};
 
-  const unico = candidatoUnico(input.candidatos);
-  const activos = input.candidatos.filter(esCandidatoActivo);
-  const ids = new Set(activos.map((item) => item.id));
+function errorPlan(codigo: CodigoRegistro, mensaje: string): PlanCompletar {
+  return { tipo: "error", codigo, mensaje, consumirToken: false };
+}
 
-  if (input.decision === "enlazar") {
-    if (ids.size === 0) {
-      return {
-        tipo: "error",
-        codigo: "DATOS_INVALIDOS",
-        mensaje: "No encontramos un perfil para enlazar. Completá el formulario.",
-        consumirToken: false,
-      };
-    }
-    if (!unico) {
-      return {
-        tipo: "error",
-        codigo: "AMBIGUO",
-        mensaje: "No pudimos identificarte con seguridad. Contactá a administración.",
-        consumirToken: false,
-      };
-    }
-    if (yaInscritoEnTour(unico.id, input.inscripciones)) {
-      return {
-        tipo: "error",
-        codigo: "YA_INSCRITO",
-        mensaje: "Ya estás inscrito en este tour.",
-        consumirToken: false,
-      };
-    }
-    return {
-      tipo: "inscribir_existente",
-      vagoId: unico.id,
-      parches: parchesCamposVacios(unico, input.datos),
-      consumirToken: true,
-    };
+function planificarEnlace(input: EntradaPlan): PlanCompletar {
+  if (!input.credencialesEnlace) {
+    return errorPlan("IDENTIFICADOR_INVALIDO", "Para vincular tu perfil ingresá tu DUI y tu correo.");
   }
-
-  const errorDatos = validarAltaPublica(input.datos);
+  const errorDatos = validarCamposOpcionales(input.datos, input.ahora);
   if (errorDatos) {
-    return {
-      tipo: "error",
-      codigo: "DATOS_INVALIDOS",
-      mensaje: errorDatos,
-      consumirToken: false,
-    };
+    return errorPlan("DATOS_INVALIDOS", errorDatos);
   }
-
-  const duiNuevo = input.datos.dui?.trim() ? normalizarDuiRegistro(input.datos.dui) : null;
-  const emailNuevo = input.datos.email?.trim() ? normalizarEmail(input.datos.email) : "";
-  const duiEnUso = activos.find((item) => duiNuevo && normalizarDuiRegistro(item.dui ?? "") === duiNuevo);
-  if (duiEnUso) {
-    return {
-      tipo: "requiere_confirmacion",
-      previewNombre: enmascararNombre(duiEnUso.nombre, duiEnUso.apellido),
-      consumirToken: false,
-    };
+  const coincidencias = buscarCoincidenciasEnlace(input.candidatos, input.credencialesEnlace);
+  if (coincidencias.length !== 1) {
+    return errorPlan("VINCULACION_FALLIDA", MENSAJE_VINCULACION_FALLIDA);
   }
-  const emailEnUso = activos.find((item) => emailNuevo && normalizarEmail(item.email ?? "") === emailNuevo);
-  if (emailEnUso && ids.size === 1) {
-    return {
-      tipo: "requiere_confirmacion",
-      previewNombre: enmascararNombre(emailEnUso.nombre, emailEnUso.apellido),
-      consumirToken: false,
-    };
+  const [perfil] = coincidencias;
+  if (yaInscritoEnTour(perfil.id, input.inscripciones)) {
+    return errorPlan("YA_INSCRITO", "Ya estás inscrito en este tour.");
   }
-  if (ids.size > 1) {
-    return {
-      tipo: "error",
-      codigo: "AMBIGUO",
-      mensaje: "Hay más de un perfil con esos datos. Contactá a administración.",
-      consumirToken: false,
-    };
-  }
-  if (unico && yaInscritoEnTour(unico.id, input.inscripciones) && input.identificador.tipo !== "telefono") {
-    return {
-      tipo: "requiere_confirmacion",
-      previewNombre: enmascararNombre(unico.nombre, unico.apellido),
-      consumirToken: false,
-    };
-  }
-
   return {
-    tipo: "crear_e_inscribir",
-    datos: input.datos,
+    tipo: "inscribir_existente",
+    vagoId: perfil.id,
+    credenciales: input.credencialesEnlace,
+    parches: parchesCamposVacios(perfil, input.datos),
     consumirToken: true,
   };
+}
+
+function planificarAltaNueva(input: EntradaPlan, identificador: IdentificadorParseado): PlanCompletar {
+  const errorDatos = validarAltaPublica(input.datos, input.ahora);
+  if (errorDatos) {
+    return errorPlan("DATOS_INVALIDOS", errorDatos);
+  }
+  const activos = input.candidatos.filter(esCandidatoActivo);
+  const duiNuevo = input.datos.dui?.trim() ? normalizarDuiRegistro(input.datos.dui) : null;
+  const emailNuevo = input.datos.email?.trim() ? normalizarEmail(input.datos.email) : "";
+  const hayDuiEnUso = activos.some((item) => duiNuevo && normalizarDuiRegistro(item.dui ?? "") === duiNuevo);
+  const hayEmailEnUso = activos.some((item) => emailNuevo && normalizarEmail(item.email ?? "") === emailNuevo);
+  if (hayDuiEnUso || hayEmailEnUso) {
+    return { tipo: "requiere_confirmacion", consumirToken: false };
+  }
+  const unico = candidatoUnico(input.candidatos);
+  const yaInscritoPorIdentificador =
+    unico && identificador.tipo !== "telefono" && yaInscritoEnTour(unico.id, input.inscripciones);
+  if (yaInscritoPorIdentificador) {
+    return { tipo: "requiere_confirmacion", consumirToken: false };
+  }
+  if (activos.length > 1) {
+    return errorPlan("AMBIGUO", "Hay más de un perfil con esos datos. Contactá a administración.");
+  }
+  return { tipo: "crear_e_inscribir", datos: input.datos, consumirToken: true };
+}
+
+export function planificarCompletarRegistro(input: EntradaPlan): PlanCompletar {
+  if (input.tokenEstado !== "valido") {
+    return errorPlan(codigoTokenInvalido(input.tokenEstado), mensajeTokenInvalido(input.tokenEstado));
+  }
+  if (!input.tourDisponible) {
+    return errorPlan("TOUR_NO_DISPONIBLE", MENSAJE_TOUR_NO_DISPONIBLE);
+  }
+  if (!puedeCompletarPorCupo(input.inscritosActivos, input.cupoMaximo)) {
+    return errorPlan("SIN_CUPO", "No hay cupos disponibles para este tour.");
+  }
+  if (input.decision === "enlazar") {
+    return planificarEnlace(input);
+  }
+  if (!input.identificador) {
+    return errorPlan("IDENTIFICADOR_INVALIDO", "Ingresá un DUI, correo o WhatsApp válido.");
+  }
+  return planificarAltaNueva(input, input.identificador);
 }
 
 export function debeOmitirConfirmacionEmail(email: string | undefined | null, montoTotal: number): {

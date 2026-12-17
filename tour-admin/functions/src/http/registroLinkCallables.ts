@@ -10,24 +10,25 @@ import {
   resumenLink,
 } from "../registro/registroLinkCore.js";
 import type { DatosAltaPublica, DecisionRegistro } from "../domain/registroIdentidad.js";
-import { aHttpsError, consumirRateLimit, exigirAdmin, ipDe } from "./registroLinkHttp.js";
+import { aHttpsError, exigirRateLimit } from "./registroLinkHttp.js";
+import { assertActiveUserWithPermission } from "../shared/authorization.js";
+import { readRequiredTourId, readPayload } from "../shared/callableInput.js";
 
 const publico = { invoker: "public" as const };
 
 export const crearLinkRegistroCallable = onCall(async (request) => {
-  const uid = await exigirAdmin(request);
-  const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
-  if (!tourId) {
-    throw new HttpsError("invalid-argument", "tourId es obligatorio.");
-  }
+  const payload = readPayload(request.data);
+  const tourId = readRequiredTourId(payload);
+  const caller = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
+  
   try {
     const creado = await crearLinkRegistro({
       repo: firestoreRegistroRepositorio,
       tourId,
-      creadoPor: uid,
+      creadoPor: caller.uid,
       ahora: new Date(),
     });
-    logger.info("Link de registro creado", { tourId, uid });
+    logger.info("Link de registro creado", { tourId, uid: caller.uid });
     return {
       token: creado.token,
       expiraEnIso: creado.expiraEn.toISOString(),
@@ -39,27 +40,36 @@ export const crearLinkRegistroCallable = onCall(async (request) => {
 });
 
 export const listarLinksRegistro = onCall(async (request) => {
-  await exigirAdmin(request);
-  const tourId = typeof request.data?.tourId === "string" ? request.data.tourId : "";
-  if (!tourId) {
-    throw new HttpsError("invalid-argument", "tourId es obligatorio.");
-  }
+  const payload = readPayload(request.data);
+  const tourId = readRequiredTourId(payload);
+  const caller = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
+  
   const ahora = new Date();
   const links = await firestoreRegistroRepositorio.listarLinks(tourId);
+  logger.info("Links listados", { tourId, uid: caller.uid });
   return { links: links.map((item) => resumenLink(item, ahora)) };
 });
 
 export const revocarLinkRegistro = onCall(async (request) => {
-  await exigirAdmin(request);
-  const token = typeof request.data?.token === "string" ? request.data.token : "";
+  const payload = readPayload(request.data);
+  const token = typeof payload.token === "string" ? payload.token.trim() : "";
   if (!token) {
     throw new HttpsError("invalid-argument", "token es obligatorio.");
   }
+  
   const link = await firestoreRegistroRepositorio.obtenerLink(token);
-  if (!link || link.estado !== "pendiente") {
+  if (!link) {
+    throw new HttpsError("not-found", "Link no encontrado.");
+  }
+  
+  const tourId = link.tourId;
+  const caller = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
+  
+  if (link.estado !== "pendiente") {
     throw new HttpsError("failed-precondition", "Solo se puede revocar un link pendiente.");
   }
   await firestoreRegistroRepositorio.revocarLink(token);
+  logger.info("Link revocado", { tourId, uid: caller.uid, token });
   return { ok: true };
 });
 
@@ -68,7 +78,7 @@ export const consultarLinkRegistroCallable = onCall(publico, async (request) => 
   if (!token) {
     throw new HttpsError("invalid-argument", "token es obligatorio.");
   }
-  consumirRateLimit(`consultar:${ipDe(request)}:${token}`);
+  await exigirRateLimit(request, "consultar");
   try {
     return await consultarLinkRegistro({
       repo: firestoreRegistroRepositorio,
@@ -88,7 +98,7 @@ export const resolverIdentidadRegistroCallable = onCall(publico, async (request)
   if (!token || !identificador) {
     throw new HttpsError("invalid-argument", "token e identificador son obligatorios.");
   }
-  consumirRateLimit(`resolver:${ipDe(request)}`);
+  await exigirRateLimit(request, "resolver");
   try {
     return await resolverIdentidadRegistro({
       repo: firestoreRegistroRepositorio,
@@ -107,18 +117,21 @@ export const completarRegistroLinkCallable = onCall(publico, async (request) => 
   const identificador = typeof request.data?.identificador === "string" ? request.data.identificador : "";
   const identificadorSecundario =
     typeof request.data?.identificadorSecundario === "string" ? request.data.identificadorSecundario : undefined;
-  const decision = request.data?.decision === "enlazar" ? "enlazar" : "crear";
+  const decision: DecisionRegistro = request.data?.decision === "enlazar" ? "enlazar" : "crear";
   if (!token || !identificador) {
     throw new HttpsError("invalid-argument", "token e identificador son obligatorios.");
   }
-  consumirRateLimit(`completar:${ipDe(request)}`);
+  await exigirRateLimit(request, "completar");
+  if (decision === "enlazar") {
+    await exigirRateLimit(request, "enlazar");
+  }
   try {
     const resultado = await completarRegistroLink({
       repo: firestoreRegistroRepositorio,
       token,
       identificador,
       identificadorSecundario,
-      decision: decision as DecisionRegistro,
+      decision,
       datos: leerDatos(request.data?.datos),
       ahora: new Date(),
     });
@@ -128,7 +141,7 @@ export const completarRegistroLinkCallable = onCall(publico, async (request) => 
           ? "invalid-argument"
           : "failed-precondition",
         resultado.mensaje,
-        { codigo: resultado.codigo, previewNombre: resultado.previewNombre },
+        { codigo: resultado.codigo },
       );
     }
     return { ok: true, opcionesPago: resultado.opcionesPago };
@@ -142,7 +155,7 @@ export const registrarPreferenciaPagoCallable = onCall(publico, async (request) 
   if (!token) {
     throw new HttpsError("invalid-argument", "token es obligatorio.");
   }
-  consumirRateLimit(`preferencia:${ipDe(request)}`);
+  await exigirRateLimit(request, "preferencia");
   try {
     await registrarPreferenciaPago({ repo: firestoreRegistroRepositorio, token, metodo: request.data?.metodo });
     logger.info("Preferencia de pago registrada", { metodo: request.data?.metodo });

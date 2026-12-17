@@ -1,5 +1,17 @@
 import { useMemo, useState } from "react";
-import { Users, Mail, ImageIcon, FileDown, UserMinus, Pencil } from "lucide-react";
+import {
+  Users,
+  Mail,
+  ImageIcon,
+  FileDown,
+  UserMinus,
+  Pencil,
+  CreditCard,
+  Landmark,
+  Banknote,
+  type LucideIcon,
+} from "lucide-react";
+import { ETIQUETA_METODO_PAGO_PREFERIDO, type MetodoPagoPreferido } from "@/types/opcionesPago.types";
 import { Card } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -132,6 +144,25 @@ function MontoTotalCell({ item }: { item: Inscripcion }) {
     return <Badge tone="warning">Monto por definir</Badge>;
   }
   return <>${item.montoTotal.toFixed(2)}</>;
+}
+
+const ICONO_METODO_PREFERIDO: Record<MetodoPagoPreferido, LucideIcon> = {
+  tarjeta: CreditCard,
+  transferencia: Landmark,
+  efectivo: Banknote,
+};
+
+function MetodoPreferidoCell({ metodo }: { metodo?: MetodoPagoPreferido }) {
+  if (!metodo || !(metodo in ETIQUETA_METODO_PAGO_PREFERIDO)) {
+    return <span className="text-content-secondary">{EMPTY_VALUE}</span>;
+  }
+  const Icono = ICONO_METODO_PREFERIDO[metodo];
+  return (
+    <span className="inline-flex items-center gap-1.5">
+      <Icono aria-hidden="true" size={14} />
+      <Badge tone="info">{ETIQUETA_METODO_PAGO_PREFERIDO[metodo]}</Badge>
+    </span>
+  );
 }
 
 function SaldoCell({ item }: { item: Inscripcion }) {
@@ -382,6 +413,7 @@ export function VagosInscritosPanel({
           "Nombre",
           "Teléfono",
           "Correo",
+          "Pago preferido",
           ...(canViewFinancial ? ["Total", "Pagado", "Pendiente"] : []),
           "Acciones",
         ]}
@@ -398,6 +430,7 @@ export function VagosInscritosPanel({
               fields={[
                 { label: "Teléfono", value: item.vagoTelefono || EMPTY_VALUE },
                 { label: "Correo", value: item.vagoEmail || EMPTY_VALUE },
+                { label: "Pago preferido", value: <MetodoPreferidoCell metodo={item.metodoPagoPreferido} /> },
                 ...(canViewFinancial
                   ? [
                       { label: "Total", value: <MontoTotalCell item={item} /> },
@@ -417,6 +450,7 @@ export function VagosInscritosPanel({
             renderNameButton(item),
             item.vagoTelefono || EMPTY_VALUE,
             item.vagoEmail || EMPTY_VALUE,
+            <MetodoPreferidoCell metodo={item.metodoPagoPreferido} />,
             ...(canViewFinancial
               ? [<MontoTotalCell item={item} />, `$${item.montoPagado.toFixed(2)}`, <SaldoCell item={item} />]
               : []),
