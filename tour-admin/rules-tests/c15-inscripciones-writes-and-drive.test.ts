@@ -139,3 +139,50 @@ describe("C15 - tours.driveCarpeta is written by the Admin SDK only", () => {
     await assertSucceeds(db.doc("tours/tour1").update({ nombre: "Renombrado" }));
   });
 });
+
+describe("C15 - legacy driveFolderId and driveFolderUrl are written by the Admin SDK only", () => {
+  const getEnv = useSeededRulesEnvironment();
+  const legacyFields = { driveFolderId: "folder-1", driveFolderUrl: "https://drive.example/folder-1" };
+
+  async function seedLegacyDriveFolder(): Promise<void> {
+    await getEnv().withSecurityRulesDisabled(async (context) => {
+      await context.firestore().doc("tours/tour1").update(legacyFields);
+    });
+  }
+
+  it.each([
+    ["driveFolderId", { driveFolderId: "attacker-folder" }],
+    ["driveFolderUrl", { driveFolderUrl: "https://evil.example/phish" }],
+    ["both legacy fields", legacyFields],
+  ])("C15 admin1 and guiaTours1 cannot create a tour carrying %s", async (_label, fields) => {
+    for (const uid of ["admin1", "guiaTours1"]) {
+      const db = ctx(getEnv(), uid).firestore();
+      await assertFails(db.doc(`tours/nuevo-${uid}`).set({ nombre: "Nuevo", guiaId: "g1", ...fields }));
+    }
+  });
+
+  it.each([
+    ["driveFolderId", { driveFolderId: "attacker-folder" }],
+    ["driveFolderUrl", { driveFolderUrl: "https://evil.example/phish" }],
+  ])("C15 admin1 and guiaTours1 cannot add %s to an existing tour", async (_label, fields) => {
+    for (const uid of ["admin1", "guiaTours1"]) {
+      const db = ctx(getEnv(), uid).firestore();
+      await assertFails(db.doc("tours/tour1").update(fields));
+    }
+  });
+
+  it("C15 admin1 cannot rewrite or clear existing legacy folder fields", async () => {
+    await seedLegacyDriveFolder();
+    const db = ctx(getEnv(), "admin1").firestore();
+    await assertFails(db.doc("tours/tour1").update({ driveFolderUrl: "https://evil.example/phish" }));
+    await assertFails(db.doc("tours/tour1").update({ driveFolderId: null }));
+    await assertFails(db.doc("tours/tour1").set({ nombre: "Tour tour1", guiaId: "g1", estado: "programado" }));
+  });
+
+  it("C15 admin1 can still create a tour without Drive fields and edit tours that have legacy fields", async () => {
+    await seedLegacyDriveFolder();
+    const db = ctx(getEnv(), "admin1").firestore();
+    await assertSucceeds(db.doc("tours/nuevo").set({ nombre: "Nuevo", guiaId: "g1" }));
+    await assertSucceeds(db.doc("tours/tour1").update({ nombre: "Renombrado" }));
+  });
+});

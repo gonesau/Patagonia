@@ -98,14 +98,19 @@ service cloud.firestore {
         && request.resource.data.get('tourId', null) == resource.data.get('tourId', null);
     }
 
-    // tours.driveCarpeta is the Drive folder state; only the Admin SDK (functions) may write it,
-    // otherwise a client could point the scheduled revocation at an arbitrary folder.
+    // Drive folder state (driveCarpeta plus the legacy driveFolderId / driveFolderUrl) is written
+    // by the Admin SDK (functions) only; otherwise a client could point the scheduled revocation
+    // or the photo-link email at an arbitrary folder.
+    function driveFolderFields() {
+      return ['driveCarpeta', 'driveFolderId', 'driveFolderUrl'];
+    }
+
     function createsTourWithDriveFolder() {
-      return 'driveCarpeta' in request.resource.data;
+      return request.resource.data.keys().hasAny(driveFolderFields());
     }
 
     function changesTourDriveFolder() {
-      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['driveCarpeta']);
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(driveFolderFields());
     }
 
     // Rules cannot hide fields, so inscripciones (which carry the financial fields) are only
@@ -268,12 +273,13 @@ service cloud.firestore {
       }
     }
 
-    // Only an explicit transporte.view grants reads; there is no implicit role-based access.
+    // The fleet is a global catalog: it needs an explicit transporte permission AND a role that
+    // is not restricted to assigned tours, whatever the role document grants.
     match /transporte/{transporteId} {
-      allow read: if hasPerm('transporte', 'view');
-      allow create: if hasPerm('transporte', 'create');
-      allow update: if canUpdateRecord('transporte');
-      allow delete: if hasPerm('transporte', 'delete');
+      allow read: if hasPerm('transporte', 'view') && unrestrictedRole();
+      allow create: if hasPerm('transporte', 'create') && unrestrictedRole();
+      allow update: if canUpdateRecord('transporte') && unrestrictedRole();
+      allow delete: if hasPerm('transporte', 'delete') && unrestrictedRole();
     }
 
     match /compras/{compraId} {

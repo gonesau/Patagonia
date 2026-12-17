@@ -108,6 +108,11 @@ const GUIDE_WITH_TRANSPORT_ROLE = buildCustomRole({
   permisos: { tours: VIEW, transporte: VIEW },
 });
 
+const TRANSPORT_VIEWER_ROLE = buildCustomRole({
+  id: "lectorTransporte",
+  permisos: { transporte: VIEW },
+});
+
 const GUIDE_WITH_TOURS_ROLE = buildCustomRole({
   id: "guiaConTours",
   restringeToursAsignados: true,
@@ -148,6 +153,7 @@ export const SEEDED_ROLES: RoleRecord[] = [
   BACKUP_VIEWER_ROLE,
   LEGACY_WRITING_GUIDE_ROLE,
   GUIDE_WITH_TRANSPORT_ROLE,
+  TRANSPORT_VIEWER_ROLE,
   GUIDE_WITH_TOURS_ROLE,
   GUIDE_WITH_FINANCE_ROLE,
   ADMINISTRATION_VIEWER_ROLE,

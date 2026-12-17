@@ -65,14 +65,31 @@ describe("C13 - guides must not manage vagos or transporte", () => {
     await assertFails(db.doc("transporte/transp1").get());
   });
 
-  it("C13 guiaTransporte1 (explicit transporte.view) can read transporte", async () => {
+  it("C13 guiaTransporte1 (restricted role with explicit transporte.view) cannot read transporte globally", async () => {
     const db = ctx(getEnv(), "guiaTransporte1").firestore();
-    await assertSucceeds(db.doc("transporte/transp1").get());
+    await assertFails(db.doc("transporte/transp1").get());
+    await assertFails(db.collection("transporte").limit(10).get());
   });
 
   it("C13 guiaTransporte1 (transporte.view only) cannot update transporte", async () => {
     const db = ctx(getEnv(), "guiaTransporte1").firestore();
     await assertFails(db.doc("transporte/transp1").update({ capacidad: 99 }));
+  });
+
+  it("C13 guiaLegado1 (restricted role holding every transporte permission) can neither read nor write transporte", async () => {
+    const db = ctx(getEnv(), "guiaLegado1").firestore();
+    await assertFails(db.doc("transporte/transp1").get());
+    await assertFails(db.doc("transporte/nuevo").set({ nombre: "Camioneta" }));
+    await assertFails(db.doc("transporte/transp1").update({ capacidad: 99 }));
+    await assertFails(db.doc("transporte/transp1").delete());
+  });
+
+  it("C13 lectorTransporte1 (unrestricted role with explicit transporte.view) can read but not write transporte", async () => {
+    const db = ctx(getEnv(), "lectorTransporte1").firestore();
+    await assertSucceeds(db.doc("transporte/transp1").get());
+    await assertFails(db.doc("transporte/transp1").update({ capacidad: 99 }));
+    await assertFails(db.doc("transporte/nuevo").set({ nombre: "Camioneta" }));
+    await assertFails(db.doc("transporte/transp1").delete());
   });
 
   it("C13 admin1 can read and update transporte", async () => {

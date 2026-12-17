@@ -25,6 +25,11 @@ import type { EstadoTourId } from "@/types/estadoTour.types";
 
 const toursCollection = collection(db, "tours");
 
+/** Drive folder fields are written by Cloud Functions only; the rules reject client writes. */
+type ServerManagedTourFields = "driveFolderId" | "driveFolderUrl";
+type TourCreateData = Omit<TourOcurrencia, "id" | "creadoEn" | "actualizadoEn" | "estado" | ServerManagedTourFields>;
+type TourUpdateData = Partial<Omit<TourOcurrencia, "estado" | ServerManagedTourFields>>;
+
 /**
  * Calcula el estado operativo de un tour en tiempo de lectura.
  * Prioridad: cancelado manual → en_curso → realizado → programado.
@@ -158,7 +163,7 @@ export const toursService = {
       viewerRole,
     );
   },
-  async create(data: Omit<TourOcurrencia, "id" | "creadoEn" | "actualizadoEn" | "estado">): Promise<void> {
+  async create(data: TourCreateData): Promise<void> {
     const guiaIds = data.guiaIds?.filter((value) => value.length > 0) ?? (data.guiaId ? [data.guiaId] : []);
     await addDoc(toursCollection, {
       ...data,
@@ -168,7 +173,7 @@ export const toursService = {
       actualizadoEn: serverTimestamp(),
     });
   },
-  async update(tourId: string, data: Partial<Omit<TourOcurrencia, "estado">>): Promise<void> {
+  async update(tourId: string, data: TourUpdateData): Promise<void> {
     const guiaIds =
       data.guiaIds !== undefined
         ? data.guiaIds.filter((value) => value.length > 0)

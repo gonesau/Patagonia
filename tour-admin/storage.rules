@@ -54,7 +54,9 @@ service firebase.storage {
 
     match /comprobantes/{tourId}/{fileName} {
       allow read: if canUseReceipts(tourId, 'view');
-      allow write: if canUseReceipts(tourId, 'update');
+      allow create: if canUseReceipts(tourId, 'update');
+      allow update: if canUseReceipts(tourId, 'update');
+      allow delete: if canUseReceipts(tourId, 'delete');
     }
 
     match /guias/{guiaId}/documentos/{fileName} {

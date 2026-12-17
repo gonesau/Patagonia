@@ -35,6 +35,7 @@ const SEED_USERS: SeedUser[] = [
   { uid: "lectorAdmin1", rol: "lectorAdministracion" },
   { uid: "guiaFinanzas1", rol: "guiaConFinanzas", guiaId: "g1" },
   { uid: "guiaTours1", rol: "guiaConTours", guiaId: "g1" },
+  { uid: "lectorTransporte1", rol: "lectorTransporte" },
 ];
 
 export const SEED_STORAGE_PATHS = {

@@ -46,6 +46,33 @@ describe("C5 - storage comprobantes require financial access", () => {
     await assertSucceeds(writeStorageFile(ctx(getEnv(), "contador1"), NEW_RECEIPT_PATH));
   });
 
+  it("C5 contador1 can overwrite an existing comprobante (update permission)", async () => {
+    await assertSucceeds(writeStorageFile(ctx(getEnv(), "contador1"), RECEIPT_PATH));
+  });
+
+  it("C5 contador1 (tours.update without tours.delete) cannot delete comprobantes", async () => {
+    await assertFails(deleteStorageFile(ctx(getEnv(), "contador1"), RECEIPT_PATH));
+  });
+
+  it("C5 admin1 (tours.delete with verFinanzas) can delete comprobantes", async () => {
+    await assertSucceeds(deleteStorageFile(ctx(getEnv(), "admin1"), RECEIPT_PATH));
+  });
+
+  it("C5 guiaTours1 (tours.delete without verFinanzas) cannot delete comprobantes", async () => {
+    await assertFails(deleteStorageFile(ctx(getEnv(), "guiaTours1"), RECEIPT_PATH));
+  });
+
+  it("C5 guiaFinanzas1 (verFinanzas with tours.view only) can neither upload nor delete comprobantes", async () => {
+    await assertFails(writeStorageFile(ctx(getEnv(), "guiaFinanzas1"), NEW_RECEIPT_PATH));
+    await assertFails(deleteStorageFile(ctx(getEnv(), "guiaFinanzas1"), RECEIPT_PATH));
+  });
+
+  it("C5 an unauthenticated client cannot upload or delete comprobantes", async () => {
+    const anonymous = getEnv().unauthenticatedContext();
+    await assertFails(writeStorageFile(anonymous, NEW_RECEIPT_PATH));
+    await assertFails(deleteStorageFile(anonymous, RECEIPT_PATH));
+  });
+
   it("C5 unauthenticated client cannot read comprobantes", async () => {
     await assertFails(readStorageFile(getEnv().unauthenticatedContext(), RECEIPT_PATH));
   });

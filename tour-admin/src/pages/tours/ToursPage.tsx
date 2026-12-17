@@ -161,7 +161,7 @@ export function ToursPage() {
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(false);
   const [isInscribirVagoModalOpen, setIsInscribirVagoModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
-  const unidadesTransporte = useTransporteUnits(isAdmin && canViewTransporte);
+  const unidadesTransporte = useTransporteUnits(isAdmin && canViewTransporte && !restrictsAssignedTours);
   const [transporteDisponibles, setTransporteDisponibles] = useState<Transporte[]>([]);
   const [capacidadAdvertencia, setCapacidadAdvertencia] = useState<string | null>(null);
   const [pagoInscripcionTarget, setPagoInscripcionTarget] = useState<Inscripcion | null>(null);
@@ -592,14 +592,6 @@ export function ToursPage() {
     }
   };
 
-  const handleDriveFolderCreated = async (url: string) => {
-    if (!selectedTourId) {
-      return;
-    }
-    await toursService.update(selectedTourId, { driveFolderUrl: url });
-    await reloadTours();
-  };
-
   const guiaOptions = useMemo<MultiSelectOption[]>(
     () =>
       guias
@@ -748,7 +740,6 @@ export function ToursPage() {
               <TourOperacionesPanel
                 driveFolderUrl={selectedTour?.driveFolderUrl}
                 tourId={selectedTourId}
-                onDriveFolderCreated={(url) => void handleDriveFolderCreated(url)}
                 onReloadTour={async () => {
                   await reloadTours();
                   await loadDetailData(selectedTourId);
