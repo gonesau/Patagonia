@@ -1,6 +1,16 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { adminDb } from "../shared/firebaseAdmin.js";
-import { camposConsultaIdentidad, type IdentificadorParseado } from "../domain/registroIdentidad.js";
+import {
+  camposConsultaIdentidad,
+  coincideCredenciales,
+  esCandidatoActivo,
+  esFechaNacimientoValida,
+  filtrarParchesSobreVacios,
+  tourAdmiteRegistro,
+  variantesDuiAlmacenado,
+  type IdentificadorParseado,
+} from "../domain/registroIdentidad.js";
+import type { CuentaBancariaPublica } from "../domain/opcionesPago.js";
 import type {
   CrearVagoInput,
   InscripcionActivaDoc,
@@ -9,9 +19,20 @@ import type {
   TourRegistroDoc,
   VagoRegistroDoc,
 } from "./registroLinkCore.js";
-import { montoAcordadoInicial } from "./registroLinkCore.js";
+import { aCandidato, montoAcordadoInicial } from "./registroLinkCore.js";
 
 const links = () => adminDb.collection("registro_links");
+const MAX_CUENTAS_PUBLICAS = 10;
+
+function aCuentaPublica(data: FirebaseFirestore.DocumentData): CuentaBancariaPublica[] {
+  const banco = texto(data.banco);
+  const titular = texto(data.titular);
+  const numeroCuenta = texto(data.numeroCuenta);
+  if (!banco || !titular || !numeroCuenta) {
+    return [];
+  }
+  return [{ banco, titular, numeroCuenta, tipoCuenta: data.tipoCuenta === "corriente" ? "corriente" : "ahorro" }];
+}
 
 function asDate(value: unknown): Date | null {
   if (value instanceof Timestamp) {
@@ -55,6 +76,7 @@ function aVago(id: string, data: FirebaseFirestore.DocumentData): VagoRegistroDo
     eliminadoDefinitivamente: data.eliminadoDefinitivamente === true,
     fechaNacimientoPresente: Boolean(data.fechaNacimiento),
     contactoEmergenciaNombre: texto(data.contactoEmergenciaNombre),
+    contactoEmergenciaRelacion: texto(data.contactoEmergenciaRelacion),
     contactoEmergenciaTel: texto(data.contactoEmergenciaTel),
     restriccionesMedicas: texto(data.restriccionesMedicas),
   };
@@ -65,25 +87,51 @@ async function buscarPorCampo(campo: string, valor: string): Promise<VagoRegistr
   return snapshot.docs.map((item) => aVago(item.id, item.data()));
 }
 
+function aInscripcion(id: string, data: FirebaseFirestore.DocumentData): InscripcionActivaDoc {
+  return { id, vagoId: String(data.vagoId ?? ""), estado: String(data.estado ?? "inscrito") };
+}
+
+function aTour(id: string, data: FirebaseFirestore.DocumentData): TourRegistroDoc | null {
+  const fechaInicio = asDate(data.fechaInicio);
+  if (!fechaInicio) {
+    return null;
+  }
+  return {
+    id,
+    nombre: String(data.nombre ?? "Tour"),
+    fechaInicio,
+    cupoMaximo: Number(data.cupoMaximo ?? 0),
+    cancelado: data.cancelado === true,
+    eliminado: data.activo === false || data.eliminadoDefinitivamente === true,
+    precioVenta: montoAcordadoInicial(data.precioVenta),
+    linkPagoWompi: texto(data.linkPagoWompi),
+  };
+}
+
 export const firestoreRegistroRepositorio: RegistroRepositorio = {
   async obtenerTour(tourId) {
     const snapshot = await adminDb.collection("tours").doc(tourId).get();
-    if (!snapshot.exists) {
-      return null;
-    }
-    const data = snapshot.data() ?? {};
-    const fechaInicio = asDate(data.fechaInicio);
-    if (!fechaInicio) {
-      return null;
-    }
+    return snapshot.exists ? aTour(snapshot.id, snapshot.data() ?? {}) : null;
+  },
+
+  async obtenerDatosPago() {
+    const [cuentasSnap, configSnap] = await Promise.all([
+      adminDb.collection("cuentasBancarias").where("activo", "==", true).orderBy("banco").limit(MAX_CUENTAS_PUBLICAS).get(),
+      adminDb.collection("configuracion_pagos").doc("general").get(),
+    ]);
     return {
-      id: snapshot.id,
-      nombre: String(data.nombre ?? "Tour"),
-      fechaInicio,
-      cupoMaximo: Number(data.cupoMaximo ?? 0),
-      cancelado: data.cancelado === true,
-      precioVenta: montoAcordadoInicial(data.precioVenta),
-    } satisfies TourRegistroDoc;
+      cuentas: cuentasSnap.docs.flatMap((item) => aCuentaPublica(item.data())),
+      instruccionesEfectivo: texto(configSnap.data()?.instruccionesEfectivo),
+    };
+  },
+
+  async guardarPreferenciaPago(input) {
+    await adminDb
+      .collection("tours")
+      .doc(input.tourId)
+      .collection("inscripciones")
+      .doc(input.inscripcionId)
+      .update({ metodoPagoPreferido: input.metodo, metodoPagoPreferidoEn: FieldValue.serverTimestamp() });
   },
 
   async crearLink(doc) {
@@ -125,114 +173,193 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
 
   async listarInscripciones(tourId) {
     const snapshot = await adminDb.collection("tours").doc(tourId).collection("inscripciones").get();
-    return snapshot.docs.map((item) => {
-      const data = item.data();
-      return {
-        id: item.id,
-        vagoId: String(data.vagoId ?? ""),
-        estado: String(data.estado ?? "inscrito"),
-      } satisfies InscripcionActivaDoc;
-    });
+    return snapshot.docs.map((item) => aInscripcion(item.id, item.data()));
+  },
+
+  async obtenerInscripcion(tourId, inscripcionId) {
+    const snapshot = await adminDb
+      .collection("tours")
+      .doc(tourId)
+      .collection("inscripciones")
+      .doc(inscripcionId)
+      .get();
+    return snapshot.exists ? aInscripcion(snapshot.id, snapshot.data() ?? {}) : null;
   },
 
   async ejecutarCompletar(input) {
-    return adminDb.runTransaction(async (tx) => {
-      const linkRef = links().doc(input.token);
-      const linkSnap = await tx.get(linkRef);
-      const linkData = linkSnap.data();
-      if (!linkSnap.exists || linkData?.estado !== "pendiente") {
-        throw new Error("TOKEN_USADO");
-      }
-      const tourRef = adminDb.collection("tours").doc(input.tourId);
-      const tourSnap = await tx.get(tourRef);
-      const tourData = tourSnap.data();
-      if (!tourSnap.exists || tourData?.cancelado === true) {
-        throw new Error("TOUR_NO_DISPONIBLE");
-      }
-      const inscripcionesRef = tourRef.collection("inscripciones");
-      const inscripcionesSnap = await tx.get(inscripcionesRef);
-      const activas = inscripcionesSnap.docs.filter((item) => item.data().estado !== "cancelado");
-      const cupoMaximo = Number(tourData?.cupoMaximo ?? 0);
-      if (activas.length >= cupoMaximo) {
-        throw new Error("SIN_CUPO");
-      }
-
-      let vagoId = "";
-      let vagoNombre = "";
-      let vagoEmail = "";
-      let vagoTelefono = "";
-
-      if (input.plan.tipo === "inscribir_existente") {
-        vagoId = input.plan.vagoId;
-        const vagoRef = adminDb.collection("vagos").doc(vagoId);
-        const vagoSnap = await tx.get(vagoRef);
-        if (!vagoSnap.exists) {
-          throw new Error("DATOS_INVALIDOS");
-        }
-        const vago = aVago(vagoSnap.id, vagoSnap.data() ?? {});
-        if (activas.some((item) => item.data().vagoId === vagoId)) {
-          throw new Error("YA_INSCRITO");
-        }
-        if (Object.keys(input.plan.parches).length > 0) {
-          const { fechaNacimiento, ...resto } = input.plan.parches;
-          tx.update(vagoRef, {
-            ...resto,
-            ...(fechaNacimiento ? { fechaNacimiento: new Date(fechaNacimiento) } : {}),
-          });
-        }
-        vagoNombre = `${vago.nombre} ${vago.apellido}`.trim();
-        vagoEmail = input.plan.parches.email ?? vago.email ?? "";
-        vagoTelefono = input.plan.parches.telefono ?? vago.telefono ?? "";
-      } else {
-        if (!input.crearVago) {
-          throw new Error("DATOS_INVALIDOS");
-        }
-        const dui = input.crearVago.duiNormalizado;
-        if (dui) {
-          const duiSnap = await tx.get(adminDb.collection("vagos").where("duiNormalizado", "==", dui).limit(1));
-          if (!duiSnap.empty) {
-            throw new Error("DUI_EN_USO");
-          }
-        }
-        const email = input.crearVago.emailNormalizado;
-        if (email) {
-          const emailSnap = await tx.get(adminDb.collection("vagos").where("email", "==", email).limit(1));
-          if (!emailSnap.empty) {
-            throw new Error("EMAIL_EN_USO");
-          }
-        }
-        const vagoRef = adminDb.collection("vagos").doc();
-        tx.set(vagoRef, documentoVago(input.crearVago));
-        vagoId = vagoRef.id;
-        vagoNombre = `${input.crearVago.nombre} ${input.crearVago.apellido}`.trim();
-        vagoEmail = input.crearVago.email ?? "";
-        vagoTelefono = input.crearVago.telefono ?? "";
-      }
-
-      const inscripcionRef = inscripcionesRef.doc();
-      tx.set(inscripcionRef, {
-        vagoId,
-        vagoNombre,
-        vagoEmail,
-        vagoTelefono,
-        estado: "inscrito",
-        montoTotal: montoAcordadoInicial(tourData?.precioVenta),
-        montoPagado: 0,
-        estadoPago: "pendiente",
-        inscritoEn: FieldValue.serverTimestamp(),
-        inscritoPor: "registro_link",
-        origen: "link_registro",
-      });
-      tx.update(linkRef, {
-        estado: "usado",
-        usadoEn: FieldValue.serverTimestamp(),
-        vagoId,
-        inscripcionId: inscripcionRef.id,
-      });
-      return { vagoId, inscripcionId: inscripcionRef.id };
-    });
+    return adminDb.runTransaction((tx) => completarEnTransaccion(tx, input));
   },
 };
+
+type Transaccion = FirebaseFirestore.Transaction;
+type EntradaCompletar = Parameters<RegistroRepositorio["ejecutarCompletar"]>[0];
+type PlanExistente = Extract<EntradaCompletar["plan"], { tipo: "inscribir_existente" }>;
+
+interface VagoInscrito {
+  vagoId: string;
+  nombre: string;
+  email: string;
+  telefono: string;
+}
+
+function fechaNacimientoADate(valor: string, ahora: Date): Date {
+  if (!esFechaNacimientoValida(valor, ahora)) {
+    throw new Error("DATOS_INVALIDOS");
+  }
+  return new Date(`${valor}T00:00:00.000Z`);
+}
+
+function parchesParaFirestore(parches: Record<string, string>, ahora: Date): FirebaseFirestore.DocumentData {
+  const { fechaNacimiento, ...resto } = parches;
+  return {
+    ...resto,
+    ...(fechaNacimiento ? { fechaNacimiento: fechaNacimientoADate(fechaNacimiento, ahora) } : {}),
+  };
+}
+
+async function leerLinkPendiente(tx: Transaccion, token: string): Promise<FirebaseFirestore.DocumentReference> {
+  const linkRef = links().doc(token);
+  const linkSnap = await tx.get(linkRef);
+  if (!linkSnap.exists || linkSnap.data()?.estado !== "pendiente") {
+    throw new Error("TOKEN_USADO");
+  }
+  return linkRef;
+}
+
+async function leerTourAdmisible(tx: Transaccion, tourId: string, ahora: Date): Promise<TourRegistroDoc> {
+  const tourSnap = await tx.get(adminDb.collection("tours").doc(tourId));
+  const tour = tourSnap.exists ? aTour(tourSnap.id, tourSnap.data() ?? {}) : null;
+  if (!tour || !tourAdmiteRegistro(tour, ahora)) {
+    throw new Error("TOUR_NO_DISPONIBLE");
+  }
+  return tour;
+}
+
+interface ConsultaUnicidad {
+  campo: string;
+  valor: string;
+}
+
+function consultasDeUnicidad(identidad: { dui?: string; email?: string }): ConsultaUnicidad[] {
+  const porDui = identidad.dui
+    ? variantesDuiAlmacenado(identidad.dui).flatMap((valor) => [
+        { campo: "duiNormalizado", valor },
+        { campo: "dui", valor },
+      ])
+    : [];
+  const porEmail = identidad.email
+    ? [
+        { campo: "emailNormalizado", valor: identidad.email },
+        { campo: "email", valor: identidad.email },
+      ]
+    : [];
+  return [...porDui, ...porEmail];
+}
+
+// DUI y correo se verifican por separado y sin depender del identificador principal. Ambos casos fallan con el mismo
+// codigo para que la respuesta no revele cual de los dos datos pertenece a otra persona. Son consultas de igualdad
+// sobre un solo campo: Firestore las resuelve con indices automaticos, sin indice compuesto.
+async function asegurarUnicidadDeIdentidad(
+  tx: Transaccion,
+  identidad: { dui?: string; email?: string },
+): Promise<void> {
+  const consultas = consultasDeUnicidad(identidad);
+  const resultados = await Promise.all(
+    consultas.map((item) => tx.get(adminDb.collection("vagos").where(item.campo, "==", item.valor).limit(1))),
+  );
+  if (resultados.some((resultado) => !resultado.empty)) {
+    throw new Error("REQUIERE_CONFIRMACION");
+  }
+}
+
+async function vincularVagoExistente(
+  tx: Transaccion,
+  plan: PlanExistente,
+  activas: FirebaseFirestore.QueryDocumentSnapshot[],
+  ahora: Date,
+): Promise<VagoInscrito> {
+  const vagoRef = adminDb.collection("vagos").doc(plan.vagoId);
+  const vagoSnap = await tx.get(vagoRef);
+  const data = vagoSnap.data();
+  if (!vagoSnap.exists || !data) {
+    throw new Error("VINCULACION_FALLIDA");
+  }
+  const vago = aVago(vagoSnap.id, data);
+  const candidato = aCandidato(vago);
+  const sigueVigente = esCandidatoActivo(candidato) && coincideCredenciales(candidato, plan.credenciales);
+  if (!sigueVigente) {
+    throw new Error("VINCULACION_FALLIDA");
+  }
+  if (activas.some((item) => item.data().vagoId === plan.vagoId)) {
+    throw new Error("YA_INSCRITO");
+  }
+  const parches = filtrarParchesSobreVacios(data, plan.parches);
+  if (Object.keys(parches).length > 0) {
+    tx.update(vagoRef, parchesParaFirestore(parches, ahora));
+  }
+  return {
+    vagoId: plan.vagoId,
+    nombre: `${vago.nombre} ${vago.apellido}`.trim(),
+    email: parches.email ?? vago.email ?? "",
+    telefono: parches.telefono ?? vago.telefono ?? "",
+  };
+}
+
+async function crearVagoNuevo(tx: Transaccion, datos: CrearVagoInput | undefined, ahora: Date): Promise<VagoInscrito> {
+  if (!datos) {
+    throw new Error("DATOS_INVALIDOS");
+  }
+  await asegurarUnicidadDeIdentidad(tx, { dui: datos.duiNormalizado, email: datos.emailNormalizado });
+  const vagoRef = adminDb.collection("vagos").doc();
+  tx.set(vagoRef, documentoVago(datos, ahora));
+  return {
+    vagoId: vagoRef.id,
+    nombre: `${datos.nombre} ${datos.apellido}`.trim(),
+    email: datos.email ?? "",
+    telefono: datos.telefono ?? "",
+  };
+}
+
+async function completarEnTransaccion(
+  tx: Transaccion,
+  input: EntradaCompletar,
+): Promise<{ vagoId: string; inscripcionId: string }> {
+  const linkRef = await leerLinkPendiente(tx, input.token);
+  const tour = await leerTourAdmisible(tx, input.tourId, input.ahora);
+  const inscripcionesRef = adminDb.collection("tours").doc(input.tourId).collection("inscripciones");
+  const inscripcionesSnap = await tx.get(inscripcionesRef);
+  const activas = inscripcionesSnap.docs.filter((item) => item.data().estado !== "cancelado");
+  if (activas.length >= tour.cupoMaximo) {
+    throw new Error("SIN_CUPO");
+  }
+
+  const vago =
+    input.plan.tipo === "inscribir_existente"
+      ? await vincularVagoExistente(tx, input.plan, activas, input.ahora)
+      : await crearVagoNuevo(tx, input.crearVago, input.ahora);
+
+  const inscripcionRef = inscripcionesRef.doc();
+  tx.set(inscripcionRef, {
+    vagoId: vago.vagoId,
+    vagoNombre: vago.nombre,
+    vagoEmail: vago.email,
+    vagoTelefono: vago.telefono,
+    estado: "inscrito",
+    montoTotal: tour.precioVenta ?? 0,
+    montoPagado: 0,
+    estadoPago: "pendiente",
+    inscritoEn: FieldValue.serverTimestamp(),
+    inscritoPor: "registro_link",
+    origen: "link_registro",
+  });
+  tx.update(linkRef, {
+    estado: "usado",
+    usadoEn: FieldValue.serverTimestamp(),
+    vagoId: vago.vagoId,
+    inscripcionId: inscripcionRef.id,
+  });
+  return { vagoId: vago.vagoId, inscripcionId: inscripcionRef.id };
+}
 
 function fusionarVagos(...grupos: VagoRegistroDoc[][]): VagoRegistroDoc[] {
   const unicos = new Map<string, VagoRegistroDoc>();
@@ -244,7 +371,7 @@ function fusionarVagos(...grupos: VagoRegistroDoc[][]): VagoRegistroDoc[] {
   return Array.from(unicos.values());
 }
 
-function documentoVago(datos: CrearVagoInput): FirebaseFirestore.DocumentData {
+function documentoVago(datos: CrearVagoInput, ahora: Date): FirebaseFirestore.DocumentData {
   return {
     nombre: datos.nombre,
     apellido: datos.apellido,
@@ -255,7 +382,7 @@ function documentoVago(datos: CrearVagoInput): FirebaseFirestore.DocumentData {
       : {}),
     ...(datos.dui ? { dui: datos.dui, duiNormalizado: datos.duiNormalizado } : {}),
     ...(datos.genero ? { genero: datos.genero } : {}),
-    ...(datos.fechaNacimiento ? { fechaNacimiento: new Date(datos.fechaNacimiento) } : {}),
+    ...(datos.fechaNacimiento ? { fechaNacimiento: fechaNacimientoADate(datos.fechaNacimiento, ahora) } : {}),
     ...(datos.contactoEmergenciaNombre ? { contactoEmergenciaNombre: datos.contactoEmergenciaNombre } : {}),
     ...(datos.contactoEmergenciaRelacion ? { contactoEmergenciaRelacion: datos.contactoEmergenciaRelacion } : {}),
     ...(datos.contactoEmergenciaTel ? { contactoEmergenciaTel: datos.contactoEmergenciaTel } : {}),

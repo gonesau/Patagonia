@@ -4,13 +4,56 @@ import {
   CircleDollarSign,
   CircleDot,
   ClipboardList,
+  Copy,
+  CreditCard,
+  ExternalLink,
   HandCoins,
   ReceiptText,
   Users,
   Wallet,
 } from "lucide-react";
+import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { notify } from "@/services/notify";
+import { copiarAlPortapapeles } from "@/utils/clipboard";
 import type { TourOcurrencia } from "@/types/tour.types";
+
+function LinkPagoWompiRow({ link }: { link?: string }) {
+  const handleCopy = async () => {
+    if (!link) {
+      return;
+    }
+    const isCopied = await copiarAlPortapapeles(link);
+    if (isCopied) {
+      notify.success("Link de pago copiado.");
+      return;
+    }
+    notify.error("No pudimos copiar el link. Seleccionalo manualmente.");
+  };
+
+  if (!link) {
+    return (
+      <p className="inline-flex items-center gap-1.5 text-content-secondary sm:col-span-2">
+        <CreditCard aria-hidden="true" size={14} />
+        Sin pago en línea (no hay link de Wompi para este tour).
+      </p>
+    );
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
+      <CreditCard aria-hidden="true" size={14} />
+      <span className="text-content-secondary">Pago en línea:</span>
+      <a className="inline-flex items-center gap-1 text-accent underline" href={link} rel="noopener noreferrer" target="_blank">
+        Abrir link de Wompi
+        <ExternalLink aria-hidden="true" size={12} />
+      </a>
+      <Button size="sm" variant="secondary" onClick={() => void handleCopy()}>
+        <Copy aria-hidden="true" size={14} />
+        Copiar link
+      </Button>
+    </div>
+  );
+}
 
 interface TourDetailPanelProps {
   selectedTour?: TourOcurrencia;
@@ -74,6 +117,7 @@ export function TourDetailPanel({
               </a>
             </p>
           ) : null}
+          <LinkPagoWompiRow link={selectedTour.linkPagoWompi} />
           {selectedTour.equipoRecomendado ? (
             <p className="sm:col-span-2">
               <span className="text-content-secondary">Equipo:</span> {selectedTour.equipoRecomendado}

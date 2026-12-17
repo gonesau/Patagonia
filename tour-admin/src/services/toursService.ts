@@ -25,6 +25,11 @@ import type { EstadoTourId } from "@/types/estadoTour.types";
 
 const toursCollection = collection(db, "tours");
 
+/** Drive folder fields are written by Cloud Functions only; the rules reject client writes. */
+type ServerManagedTourFields = "driveFolderId" | "driveFolderUrl";
+type TourCreateData = Omit<TourOcurrencia, "id" | "creadoEn" | "actualizadoEn" | "estado" | ServerManagedTourFields>;
+type TourUpdateData = Partial<Omit<TourOcurrencia, "estado" | ServerManagedTourFields>>;
+
 /**
  * Calcula el estado operativo de un tour en tiempo de lectura.
  * Prioridad: cancelado manual → en_curso → realizado → programado.
@@ -122,7 +127,7 @@ export const toursService = {
     end: Date,
     options: { guiaId?: string; viewerRole?: UserRole } = {},
   ): Promise<TourOcurrencia[]> {
-    if (options.guiaId) {
+    if (options.guiaId !== undefined) {
       const page = await this.listPage({ guiaId: options.guiaId, pageSize: 300, viewerRole: options.viewerRole });
       return page.items.filter((tour) => {
         const inicio = new Date(tour.fechaInicio);
@@ -146,7 +151,7 @@ export const toursService = {
   },
 
   async list(guiaId?: string, viewerRole?: UserRole): Promise<TourOcurrencia[]> {
-    if (guiaId) {
+    if (guiaId !== undefined) {
       const page = await this.listPage({ guiaId, pageSize: 500, viewerRole });
       return page.items;
     }
@@ -158,7 +163,7 @@ export const toursService = {
       viewerRole,
     );
   },
-  async create(data: Omit<TourOcurrencia, "id" | "creadoEn" | "actualizadoEn" | "estado">): Promise<void> {
+  async create(data: TourCreateData): Promise<void> {
     const guiaIds = data.guiaIds?.filter((value) => value.length > 0) ?? (data.guiaId ? [data.guiaId] : []);
     await addDoc(toursCollection, {
       ...data,
@@ -168,7 +173,7 @@ export const toursService = {
       actualizadoEn: serverTimestamp(),
     });
   },
-  async update(tourId: string, data: Partial<Omit<TourOcurrencia, "estado">>): Promise<void> {
+  async update(tourId: string, data: TourUpdateData): Promise<void> {
     const guiaIds =
       data.guiaIds !== undefined
         ? data.guiaIds.filter((value) => value.length > 0)
@@ -186,7 +191,10 @@ export const toursService = {
   ): Promise<PaginatedResult<TourOcurrencia>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     const { viewerRole } = options;
-    if (options.guiaId) {
+    if (options.guiaId !== undefined) {
+      if (!options.guiaId.trim()) {
+        return { items: [] };
+      }
       const [byPrimary, byList] = await Promise.all([
         getDocs(query(toursCollection, where("guiaId", "==", options.guiaId), limit(300))),
         getDocs(query(toursCollection, where("guiaIds", "array-contains", options.guiaId), limit(300))),

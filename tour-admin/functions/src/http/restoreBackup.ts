@@ -1,8 +1,10 @@
-import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { logger } from "firebase-functions";
+import { onCall, HttpsError, type CallableRequest } from "firebase-functions/v2/https";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "../shared/firebaseAdmin";
 import {
-  assertAdmin,
+  assertBackupPermission,
+  buildRestorableCollectionIds,
   getBackupBucketName,
   getDatabaseResourceName,
   getFirestoreAdmin,
@@ -13,21 +15,22 @@ import {
 const CONFIRMATION_KEYWORD = "RESTAURAR";
 
 function toRestoreError(error: unknown): HttpsError {
-  const message = error instanceof Error ? error.message : "";
-  if (/permission|denied|forbidden|403/i.test(message)) {
-    return new HttpsError(
-      "failed-precondition",
-      "La cuenta de servicio de Cloud Functions no tiene permisos para importar datos o leer el bucket de respaldos. Contacta al administrador de GCP.",
-    );
-  }
+  logger.error("restoreBackup failed", { error });
   return new HttpsError("internal", "No fue posible restaurar la copia de seguridad.");
 }
 
-export const restoreBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, async (request) => {
-  await assertAdmin(request);
+async function listRestorableCollectionIds(): Promise<string[]> {
+  const liveCollections = await adminDb.listCollections();
+  return buildRestorableCollectionIds(liveCollections.map((collection) => collection.id));
+}
 
-  const { backupId, confirm } = request.data as { backupId?: string; confirm?: string };
-  if (!backupId) {
+export async function restoreBackupHandler(
+  request: CallableRequest,
+): Promise<{ operationName: string | null; storageFilesRestored: number }> {
+  await assertBackupPermission(request, "update");
+
+  const { backupId, confirm } = (request.data ?? {}) as { backupId?: unknown; confirm?: unknown };
+  if (typeof backupId !== "string" || !backupId.trim() || backupId.includes("/")) {
     throw new HttpsError("invalid-argument", "backupId es obligatorio.");
   }
   if (confirm !== CONFIRMATION_KEYWORD) {
@@ -50,9 +53,10 @@ export const restoreBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, a
 
   try {
     const firestore = await getFirestoreAdmin();
+    const collectionIds = await listRestorableCollectionIds();
     const importResponse = await firestore.projects.databases.importDocuments({
       name: getDatabaseResourceName(),
-      requestBody: { inputUriPrefix: firestoreExportPath },
+      requestBody: { inputUriPrefix: firestoreExportPath, collectionIds },
     });
     const operationName = importResponse.data.name ?? null;
 
@@ -72,8 +76,11 @@ export const restoreBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, a
       timestamp: FieldValue.serverTimestamp(),
     });
 
+    logger.info("restoreBackup ok", { uid: request.auth!.uid, backupId, collectionCount: collectionIds.length });
     return { operationName, storageFilesRestored };
   } catch (error) {
     throw toRestoreError(error);
   }
-});
+}
+
+export const restoreBackup = onCall({ timeoutSeconds: 540, memory: "512MiB" }, restoreBackupHandler);

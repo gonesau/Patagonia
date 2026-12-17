@@ -17,6 +17,7 @@ import { db } from "./firebase";
 import { ServiceError } from "./serviceErrors";
 
 const transporteCollection = collection(db, "transporte");
+const TRANSPORTE_LIST_LIMIT = 200;
 
 async function ensureUniquePlaca(placa: string, excludeId?: string): Promise<void> {
   const placaQuery = query(transporteCollection, where("placa", "==", placa), limit(1));
@@ -41,7 +42,7 @@ export const transporteService = {
     return isVisibleTransporte(transporte) ? transporte : null;
   },
   async list(): Promise<Transporte[]> {
-    const listQuery = query(transporteCollection, orderBy("empresa", "asc"));
+    const listQuery = query(transporteCollection, orderBy("empresa", "asc"), limit(TRANSPORTE_LIST_LIMIT));
     const snapshot = await getDocs(listQuery);
     return snapshot.docs
       .map((item) => ({ id: item.id, ...item.data() }) as Transporte)

@@ -5,58 +5,78 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function userDoc() {
-      return firestore.get(/databases/(default)/documents/usuarios_sistema/$(request.auth.uid));
+    function userData() {
+      return firestore.get(/databases/(default)/documents/usuarios_sistema/$(request.auth.uid)).data;
     }
 
-    function isActiveUser() {
-      return isAuth() && userDoc().data.activo == true;
+    function roleData(user) {
+      return firestore.get(/databases/(default)/documents/roles/$(user.rol)).data;
     }
 
-    function roleId() {
-      return userDoc().data.rol;
+    function roleAllows(role, resource, action) {
+      return role.permisos[resource][action] == true
+        && (action == 'view' || role.permisos[resource].view == true);
     }
 
-    function roleDoc() {
-      return firestore.get(/databases/(default)/documents/roles/$(roleId()));
-    }
-
-    function hasRoleDoc() {
-      return isActiveUser()
-        && roleId() is string
-        && firestore.exists(/databases/(default)/documents/roles/$(roleId()));
-    }
-
+    // A missing user or role document makes firestore.get fail, which denies access.
+    // Each request costs at most 2 Firestore calls here (3 with the tour lookup).
     function hasPerm(resource, action) {
-      return hasRoleDoc()
-        && roleDoc().data.activo != false
-        && roleDoc().data.permisos[resource][action] == true
-        && (action == 'view' || roleDoc().data.permisos[resource].view == true);
+      let user = userData();
+      let role = roleData(user);
+      return isAuth()
+        && user.activo == true
+        && role.activo != false
+        && roleAllows(role, resource, action);
     }
 
-    function legacyAdmin() {
-      return isActiveUser() && roleId() == 'admin'
-        && !firestore.exists(/databases/(default)/documents/roles/$(roleId()));
+    function isTourAssignedTo(user, tourData) {
+      return user.get('guiaId', null) != null && (
+        tourData.get('guiaId', null) == user.guiaId
+        || user.guiaId in tourData.get('guiaIds', [])
+      );
+    }
+
+    // Receipts hold financial data: besides the tours permission the role must have
+    // verFinanzas, and restricted roles only reach receipts of their assigned tours.
+    function canUseReceipts(tourId, action) {
+      let user = userData();
+      let role = roleData(user);
+      return isAuth()
+        && user.activo == true
+        && role.activo != false
+        && role.verFinanzas == true
+        && roleAllows(role, 'tours', action)
+        && (
+          role.restringeToursAsignados != true
+          || isTourAssignedTo(user, firestore.get(/databases/(default)/documents/tours/$(tourId)).data)
+        );
     }
 
     match /comprobantes/{tourId}/{fileName} {
-      allow read: if hasPerm('tours', 'view') || legacyAdmin();
-      allow write: if hasPerm('tours', 'update') || legacyAdmin();
+      allow read: if canUseReceipts(tourId, 'view');
+      allow create: if canUseReceipts(tourId, 'update');
+      allow update: if canUseReceipts(tourId, 'update');
+      allow delete: if canUseReceipts(tourId, 'delete');
     }
 
     match /guias/{guiaId}/documentos/{fileName} {
-      allow read: if hasPerm('guias', 'view') || legacyAdmin();
-      allow write: if hasPerm('guias', 'update') || legacyAdmin();
+      allow read: if hasPerm('guias', 'view');
+      allow create: if hasPerm('guias', 'create');
+      allow update: if hasPerm('guias', 'update');
+      allow delete: if hasPerm('guias', 'delete');
     }
 
     match /configuracion/{fileName} {
-      allow read: if hasPerm('configuracion', 'view') || legacyAdmin();
-      allow write: if hasPerm('configuracion', 'update') || legacyAdmin();
+      allow read: if hasPerm('configuracion', 'view');
+      allow create: if hasPerm('configuracion', 'create');
+      allow update: if hasPerm('configuracion', 'update');
+      allow delete: if hasPerm('configuracion', 'delete');
     }
 
+    // Backups are written by the Admin SDK only, which bypasses these rules.
     match /backups/{backupId}/{fileName=**} {
-      allow read: if hasPerm('backup', 'view') || legacyAdmin();
-      allow write: if hasPerm('backup', 'create') || legacyAdmin();
+      allow read: if hasPerm('backup', 'view');
+      allow write: if false;
     }
   }
 }

@@ -99,7 +99,7 @@ function resolveEstadoPago(montoPagado: number, montoTotal: number): Inscripcion
 }
 
 export function useToursPageState(profile: UsuarioSistema | null): UseToursPageStateResult {
-  const { can, restrictsAssignedTours } = usePermissions();
+  const { can, restrictsAssignedTours, canViewFinancial } = usePermissions();
   const canManageTourCatalog = can("view", "plantillas") || can("create", "tours") || can("update", "tours");
   const isAdmin = canManageTourCatalog && !restrictsAssignedTours;
   const plantillasQuery = usePlantillasPageQuery(200, can("view", "plantillas") || canManageTourCatalog);
@@ -138,7 +138,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
 
   const loadToursPage = useCallback(async (cursor?: QueryDocumentSnapshot<DocumentData>) => {
     const result = await toursService.listPage({
-      guiaId: restrictsAssignedTours ? profile?.guiaId : undefined,
+      guiaId: restrictsAssignedTours ? (profile?.guiaId ?? "") : undefined,
       pageSize: TOURS_PAGE_SIZE,
       cursor,
       viewerRole: profile?.rol,
@@ -174,7 +174,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
   };
 
   const loadDetailData = useCallback(async (tourId: string) => {
-    const inscripcionesData = await inscripcionesService.listByTour(tourId, profile?.rol);
+    const inscripcionesData = await inscripcionesService.listByTour(tourId, { canViewFinancials: canViewFinancial });
     setInscripciones(inscripcionesData);
     if (profile?.rol === "admin") {
       const [pagosData, devolucionesData] = await Promise.all([
@@ -187,7 +187,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
       setPagos([]);
       setDevoluciones([]);
     }
-  }, [profile?.rol]);
+  }, [profile?.rol, canViewFinancial]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -259,6 +259,7 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
         payload.montoTotal,
         payload.userId,
         selectedTour.cupoMaximo,
+        { canViewFinancials: canViewFinancial },
       );
       if (anticipo > 0 && payload.pagoInicial) {
         await pagosService.create({

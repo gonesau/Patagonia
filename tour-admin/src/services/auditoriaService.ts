@@ -1,5 +1,5 @@
 import { addDoc, collection, getDocs, limit, orderBy, query, serverTimestamp } from "firebase/firestore";
-import { db } from "./firebase";
+import { auth, db } from "./firebase";
 import { timestampToDate } from "./firestoreMappers";
 
 export interface AuditLogInput {
@@ -22,10 +22,16 @@ export interface AuditLogEntry {
   detalle?: string;
 }
 
+// La identidad se toma de la sesion y no del llamador: las reglas exigen que
+// coincida con el token, lo que impide falsificar entradas de auditoria.
 export async function registerAuditLog(input: AuditLogInput): Promise<void> {
+  const sessionUser = auth.currentUser;
+  if (!sessionUser?.email) {
+    throw new Error("No hay una sesion activa para registrar la auditoria.");
+  }
   const payload: Record<string, unknown> = {
-    usuarioId: input.usuarioId,
-    usuarioEmail: input.usuarioEmail,
+    usuarioId: sessionUser.uid,
+    usuarioEmail: sessionUser.email,
     accion: input.accion,
     entidad: input.entidad,
     entidadId: input.entidadId,

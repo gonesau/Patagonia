@@ -1,15 +1,26 @@
 import { useEffect, useMemo, useState } from "react";
 import { RegistroLinkError, registroLinkService, type DatosRegistroPublico } from "@/services/registroLinkService";
-import { formatDui, formatPhone } from "@/utils/inputMasks";
+import type { OpcionesPago } from "@/types/opcionesPago.types";
+import { formatDui, normalizeDui } from "@/utils/inputMasks";
+import type { IdentidadEnlaceValues } from "@/utils/validaciones";
 import {
   validarCampo,
   validarCampos,
-  validarIdentificador,
+  validarIdentidadEnlace,
+  type CampoIdentidad,
   type CampoRegistro,
+  type ErroresIdentidad,
   type ErroresRegistro,
 } from "../registroPublicoValidacion";
 
-export type PasoRegistro = "cargando" | "error" | "identidad" | "desambiguar" | "confirmar" | "formulario" | "exito";
+export type PasoRegistro =
+  | "cargando"
+  | "error"
+  | "identidad"
+  | "confirmar"
+  | "formulario"
+  | "exito"
+  | "ya_inscrito";
 export type ModoFormulario = "completar_perfil" | "nuevo_perfil";
 
 export const CAMPOS_FORMULARIO: readonly CampoRegistro[] = [
@@ -57,20 +68,29 @@ function datosVacios(): DatosRegistroPublico {
   };
 }
 
-function precargarIdentificador(identificador: string, datos: DatosRegistroPublico): DatosRegistroPublico {
-  const valor = identificador.trim();
-  if (valor.includes("@")) {
-    return { ...datos, email: valor.toLowerCase() };
-  }
-  const digitos = valor.replace(/\D/g, "");
-  if (digitos.length === 9) {
-    return { ...datos, dui: formatDui(digitos) };
-  }
-  if (digitos.length === 8 || (digitos.length === 11 && digitos.startsWith("503"))) {
-    const telefono = digitos.length === 11 ? digitos.slice(3) : digitos;
-    return { ...datos, telefono: formatPhone(telefono) };
-  }
-  return datos;
+function identidadVacia(): IdentidadEnlaceValues {
+  return { dui: "", email: "" };
+}
+
+function precargarIdentidad(identidad: IdentidadEnlaceValues, datos: DatosRegistroPublico): DatosRegistroPublico {
+  const dui = normalizeDui(identidad.dui);
+  const email = identidad.email.trim().toLowerCase();
+  return {
+    ...datos,
+    dui: dui.length === 9 ? formatDui(dui) : datos.dui,
+    email: email.includes("@") ? email : datos.email,
+  };
+}
+
+function completarIdentidadDesdeDatos(identidad: IdentidadEnlaceValues, datos: DatosRegistroPublico): IdentidadEnlaceValues {
+  return {
+    dui: identidad.dui.trim() ? identidad.dui : (datos.dui ?? ""),
+    email: identidad.email.trim() ? identidad.email : (datos.email ?? ""),
+  };
+}
+
+function identificadorParaAlta(datos: DatosRegistroPublico): string {
+  return [datos.email, datos.dui, datos.telefono].find((valor) => valor?.trim())?.trim() ?? "";
 }
 
 function esCampoRegistro(campo: string): campo is CampoRegistro {
@@ -86,8 +106,7 @@ function storageKeyForToken(token: string): string {
 }
 
 interface RegistroDraft {
-  identificador: string;
-  secundario: string;
+  identidad: IdentidadEnlaceValues;
   datos: DatosRegistroPublico;
 }
 
@@ -99,8 +118,10 @@ function readDraft(token: string): RegistroDraft | null {
     }
     const parsed = JSON.parse(raw) as Partial<RegistroDraft>;
     return {
-      identificador: typeof parsed.identificador === "string" ? parsed.identificador : "",
-      secundario: typeof parsed.secundario === "string" ? parsed.secundario : "",
+      identidad: {
+        dui: typeof parsed.identidad?.dui === "string" ? parsed.identidad.dui : "",
+        email: typeof parsed.identidad?.email === "string" ? parsed.identidad.email : "",
+      },
       datos: { ...datosVacios(), ...(parsed.datos ?? {}) },
     };
   } catch {
@@ -129,27 +150,35 @@ export function useRegistroPublico(token: string) {
   const [paso, setPaso] = useState<PasoRegistro>("cargando");
   const [mensajeError, setMensajeError] = useState<string | null>(null);
   const [tour, setTour] = useState<TourRegistroResumen>({ nombre: "", fecha: "" });
-  const [identificador, setIdentificador] = useState(draft?.identificador ?? "");
-  const [secundario, setSecundario] = useState(draft?.secundario ?? "");
-  const [identificadorError, setIdentificadorError] = useState<string | undefined>();
-  const [previewNombre, setPreviewNombre] = useState("");
+  const [identidad, setIdentidad] = useState<IdentidadEnlaceValues>(draft?.identidad ?? identidadVacia());
+  const [erroresIdentidad, setErroresIdentidad] = useState<ErroresIdentidad>({});
   const [camposFaltantes, setCamposFaltantes] = useState<CampoRegistro[]>([]);
   const [modoFormulario, setModoFormulario] = useState<ModoFormulario>("nuevo_perfil");
   const [datos, setDatos] = useState<DatosRegistroPublico>(draft?.datos ?? datosVacios());
   const [errores, setErrores] = useState<ErroresRegistro>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [opcionesPago, setOpcionesPago] = useState<OpcionesPago | null>(null);
 
   useEffect(() => {
     if (!token) {
       return;
     }
-    writeDraft(token, { identificador, secundario, datos });
-  }, [token, identificador, secundario, datos]);
+    writeDraft(token, { identidad, datos });
+  }, [token, identidad, datos]);
 
   useEffect(() => {
     const cargar = async () => {
       try {
         const consulta = await registroLinkService.consultar(token);
+        if (consulta.yaInscrito && consulta.opcionesPago) {
+          setTour({
+            nombre: consulta.tourNombre ?? "el tour",
+            fecha: consulta.fechaInicioIso ? fechaTourFormatter.format(new Date(consulta.fechaInicioIso)) : "",
+          });
+          setOpcionesPago(consulta.opcionesPago);
+          setPaso("ya_inscrito");
+          return;
+        }
         if (!consulta.usable) {
           setMensajeError(consulta.motivo ?? "Este enlace no está disponible.");
           setPaso("error");
@@ -176,38 +205,27 @@ export function useRegistroPublico(token: string) {
   const abrirFormularioNuevo = () => {
     setModoFormulario("nuevo_perfil");
     setCamposFaltantes([]);
-    setPreviewNombre("");
-    setDatos((actual) => {
-      const base = Object.values(actual).some((value) => value.trim().length > 0) ? actual : datosVacios();
-      return precargarIdentificador(identificador, base);
-    });
+    setDatos((actual) => precargarIdentidad(identidad, actual));
     setErrores({});
     setMensajeError(null);
     setPaso("formulario");
   };
 
   const buscarPerfil = async () => {
-    const errorIdentificador = validarIdentificador(identificador);
-    setIdentificadorError(errorIdentificador);
-    if (errorIdentificador) {
+    const nuevosErrores = validarIdentidadEnlace(identidad);
+    setErroresIdentidad(nuevosErrores);
+    if (Object.keys(nuevosErrores).length > 0) {
       return;
     }
     setIsSubmitting(true);
     setMensajeError(null);
     try {
-      const usaSecundario = paso === "desambiguar";
-      const resolucion = await registroLinkService.resolver(token, identificador, usaSecundario ? secundario : undefined);
+      const resolucion = await registroLinkService.resolver({ token, dui: identidad.dui, email: identidad.email });
       if (resolucion.resultado === "invalido") {
-        setIdentificadorError(resolucion.mensaje ?? "Escribí un DUI, correo o WhatsApp válido.");
-        return;
-      }
-      if (resolucion.resultado === "ambiguo") {
-        setMensajeError(resolucion.mensaje ?? "Encontramos más de un perfil. Necesitamos un segundo dato.");
-        setPaso("desambiguar");
+        setMensajeError(resolucion.mensaje ?? "Revisá tu DUI y tu correo.");
         return;
       }
       if (resolucion.resultado === "unico") {
-        setPreviewNombre(resolucion.previewNombre ?? "un viajero registrado");
         setCamposFaltantes((resolucion.camposFaltantes ?? []).filter(esCampoRegistro));
         setPaso("confirmar");
         return;
@@ -220,23 +238,32 @@ export function useRegistroPublico(token: string) {
     }
   };
 
+  const solicitudDeCompletar = (modo: ModoFormulario) =>
+    modo === "completar_perfil"
+      ? { decision: "enlazar" as const, token, dui: identidad.dui, email: identidad.email, datos }
+      : { decision: "crear" as const, token, identificador: identificadorParaAlta(datos), datos };
+
+  const volverAIdentidadPorFalloDeVerificacion = (mensaje: string) => {
+    setIdentidad((actual) => completarIdentidadDesdeDatos(actual, datos));
+    setCamposFaltantes([]);
+    setErrores({});
+    setErroresIdentidad({});
+    setMensajeError(mensaje);
+    setPaso("identidad");
+  };
+
   const completar = async (modo: ModoFormulario) => {
     setIsSubmitting(true);
     setMensajeError(null);
     try {
-      await registroLinkService.completar({
-        token,
-        identificador,
-        identificadorSecundario: secundario || undefined,
-        decision: modo === "completar_perfil" ? "enlazar" : "crear",
-        datos,
-      });
+      const opciones = await registroLinkService.completar(solicitudDeCompletar(modo));
+      setOpcionesPago(opciones);
       clearDraft(token);
       setPaso("exito");
     } catch (error) {
-      if (error instanceof RegistroLinkError && error.codigo === "REQUIERE_CONFIRMACION") {
-        setPreviewNombre(error.previewNombre ?? "un viajero registrado");
-        setPaso("confirmar");
+      if (error instanceof RegistroLinkError && error.esFalloDeVerificacion) {
+        volverAIdentidadPorFalloDeVerificacion(error.message);
+        return;
       }
       setMensajeError(mensajeDeError(error, "No fue posible completar la inscripción."));
     } finally {
@@ -276,11 +303,15 @@ export function useRegistroPublico(token: string) {
     setErrores((actual) => ({ ...actual, [campo]: validarCampo(campo, datos[campo]) }));
   };
 
+  const actualizarIdentidad = (campo: CampoIdentidad, valor: string) => {
+    setIdentidad((actual) => ({ ...actual, [campo]: valor }));
+    setErroresIdentidad((actual) => ({ ...actual, [campo]: undefined }));
+  };
+
   const volverAIdentidad = () => {
-    setPreviewNombre("");
     setCamposFaltantes([]);
-    setSecundario("");
     setErrores({});
+    setErroresIdentidad({});
     setMensajeError(null);
     setPaso("identidad");
   };
@@ -289,18 +320,16 @@ export function useRegistroPublico(token: string) {
     paso,
     tour,
     mensajeError,
+    opcionesPago,
     isSubmitting,
-    identificador,
-    identificadorError,
-    secundario,
-    previewNombre,
+    identidad,
+    erroresIdentidad,
     camposFaltantes,
     camposVisibles,
     modoFormulario,
     datos,
     errores,
-    setIdentificador,
-    setSecundario,
+    actualizarIdentidad,
     buscarPerfil,
     confirmarIdentidad,
     abrirFormularioNuevo,

@@ -23,6 +23,20 @@ import { DEFAULT_PAGE_SIZE, type PaginatedResult } from "./pagination";
 const vagosCollection = collection(db, "vagos");
 const SEARCH_PREFIXES_LIMIT = 40;
 
+type VagoWritableFields = Omit<Vago, "id" | "creadoEn" | "guiaIdsConAcceso">;
+
+function isVisibleVago(item: Vago): boolean {
+  return (item.activo ?? true) === true && !item.eliminadoDefinitivamente;
+}
+
+function mapVagoDocument(snapshot: QueryDocumentSnapshot<DocumentData>): Vago {
+  return { id: snapshot.id, ...snapshot.data() } as Vago;
+}
+
+function matchesSearchTerm(item: Vago, normalizedTerm: string): boolean {
+  return normalizedTerm === "" || (item.searchPrefixes ?? []).includes(normalizedTerm);
+}
+
 function normalizeSearchText(value: string): string {
   return value
     .normalize("NFD")
@@ -99,7 +113,7 @@ export const vagosService = {
     return { id: snapshot.id, ...snapshot.data() } as Vago;
   },
 
-  async create(data: Omit<Vago, "id" | "creadoEn">): Promise<void> {
+  async create(data: VagoWritableFields): Promise<void> {
     if (data.email) {
       await ensureUniqueEmail(data.email);
     }
@@ -114,7 +128,7 @@ export const vagosService = {
     });
   },
 
-  async update(vagoId: string, data: Partial<Vago>): Promise<void> {
+  async update(vagoId: string, data: Partial<VagoWritableFields>): Promise<void> {
     if (data.email) {
       await ensureUniqueEmail(data.email, vagoId);
     }
@@ -160,9 +174,41 @@ export const vagosService = {
     }
     constraints.push(limit(pageSize));
     const snapshot = await getDocs(query(vagosCollection, ...constraints));
+    const items = snapshot.docs.map(mapVagoDocument).filter(isVisibleVago);
+    return {
+      items,
+      nextCursor: snapshot.docs.length === pageSize ? snapshot.docs[snapshot.docs.length - 1] : undefined,
+    };
+  },
+
+  /**
+   * Restricted roles (guides) can only read vagos enrolled in their assigned tours. The rules
+   * require the array-contains filter on guiaIdsConAcceso, so unfiltered listings are denied.
+   * Firestore allows a single array-contains per query, hence the search term is applied locally.
+   */
+  async listPageAssignedToGuia(
+    guiaId: string,
+    options: { searchTerm?: string; pageSize?: number; cursor?: QueryDocumentSnapshot<DocumentData> } = {},
+  ): Promise<PaginatedResult<Vago>> {
+    if (!guiaId.trim()) {
+      return { items: [] };
+    }
+    const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
+    const normalizedTerm = normalizeSearchText(options.searchTerm ?? "");
+    const constraints: QueryConstraint[] = [
+      where("guiaIdsConAcceso", "array-contains", guiaId),
+      where("activo", "==", true),
+      orderBy("creadoEn", "desc"),
+    ];
+    if (options.cursor) {
+      constraints.push(startAfter(options.cursor));
+    }
+    constraints.push(limit(pageSize));
+    const snapshot = await getDocs(query(vagosCollection, ...constraints));
     const items = snapshot.docs
-      .map((item) => ({ id: item.id, ...item.data() }) as Vago)
-      .filter((item) => (item.activo ?? true) === true && !item.eliminadoDefinitivamente);
+      .map(mapVagoDocument)
+      .filter(isVisibleVago)
+      .filter((item) => matchesSearchTerm(item, normalizedTerm));
     return {
       items,
       nextCursor: snapshot.docs.length === pageSize ? snapshot.docs[snapshot.docs.length - 1] : undefined,

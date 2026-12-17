@@ -2,6 +2,7 @@ import { z } from "zod";
 import { tourDificultadValues, type TourDificultadValue } from "./dificultad";
 import { tourCategoriaValues } from "./tourCategoria";
 import { normalizeDui, normalizePhone } from "./inputMasks";
+import { MENSAJE_LINK_WOMPI_INVALIDO, esLinkWompiOpcionalValido } from "./linkPago";
 
 export { tourDificultadValues, type TourDificultadValue };
 
@@ -45,6 +46,20 @@ const optionalEmailSchema = z
   .string()
   .optional()
   .refine((value) => !value || value.trim().length === 0 || z.string().email().safeParse(value).success, "Correo inválido");
+
+export const identidadEnlaceSchema = z.object({
+  dui: z
+    .string()
+    .trim()
+    .min(1, "Escribí tu DUI.")
+    .refine((value) => normalizeDui(value).length === 9, "El DUI tiene 9 dígitos, por ejemplo 01234567-8."),
+  email: z
+    .string()
+    .trim()
+    .min(1, "Escribí tu correo.")
+    .email("Revisá el correo: debe tener el formato nombre@ejemplo.com."),
+});
+export type IdentidadEnlaceValues = z.infer<typeof identidadEnlaceSchema>;
 
 export const vagoFormSchema = z.object({
   nombre: z.string().min(1, "Nombre requerido"),
@@ -184,6 +199,10 @@ export const tourFormSchema = z
     transporteId: z.string().optional(),
     costoTransporte: z.number().min(0).optional(),
     costosExtras: z.number().min(0).optional(),
+    linkPagoWompi: z
+      .string()
+      .optional()
+      .refine((value) => esLinkWompiOpcionalValido(value), { message: MENSAJE_LINK_WOMPI_INVALIDO }),
     recordatoriosAutomaticosHabilitados: z.boolean().optional(),
   })
   .superRefine((values, ctx) => {

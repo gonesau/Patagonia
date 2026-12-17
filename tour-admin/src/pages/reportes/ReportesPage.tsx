@@ -15,6 +15,7 @@ import { calculateTourMargin } from "@/utils/financiero.utils";
 import { generateVagosListPdf } from "@/utils/pdf.utils";
 import { FileDown, FileSpreadsheet } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import { registerAuditLog } from "@/services/auditoriaService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
 import type { TourOcurrencia } from "@/types/tour.types";
@@ -37,6 +38,7 @@ function endOfCurrentMonth(): string {
 
 export function ReportesPage() {
   const { profile } = useAuth();
+  const { canViewFinancial } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
   const [toursCatalog, setToursCatalog] = useState<TourOcurrencia[]>([]);
   const [finanzasTourId, setFinanzasTourId] = useState<string>("");
@@ -93,7 +95,7 @@ export function ReportesPage() {
       try {
         const [tour, inscripcionesData, comprasData] = await Promise.all([
           toursService.getById(finanzasTourId),
-          inscripcionesService.listByTour(finanzasTourId),
+          inscripcionesService.listByTour(finanzasTourId, { canViewFinancials: canViewFinancial }),
           comprasService.listByTour(finanzasTourId),
         ]);
         setTourDetalle(tour);
@@ -106,7 +108,7 @@ export function ReportesPage() {
       }
     };
     void load();
-  }, [finanzasTourId]);
+  }, [finanzasTourId, canViewFinancial]);
 
   const finanzasMetrics = useMemo(() => {
     if (!tourDetalle) {

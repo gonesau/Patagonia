@@ -6,6 +6,7 @@ import { Spinner } from "@/components/ui/Spinner";
 import { notify } from "@/services/notify";
 import { registroLinkService, type RegistroLinkResumen } from "@/services/registroLinkService";
 import { toServiceErrorMessage } from "@/services/serviceErrors";
+import { copiarAlPortapapeles } from "@/utils/clipboard";
 
 interface LinkRegistroPanelProps {
   tourId: string;
@@ -62,9 +63,13 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
     setAdvertencia(null);
     try {
       const creado = await registroLinkService.crear(tourId);
-      await navigator.clipboard.writeText(creado.url);
-      setCopiedToken(creado.token);
-      notify.success("Link generado y copiado al portapapeles.");
+      const isCopied = await copiarAlPortapapeles(creado.url);
+      setCopiedToken(isCopied ? creado.token : null);
+      notify.success(
+        isCopied
+          ? "Link generado y copiado al portapapeles."
+          : "Link generado. No pudimos copiarlo automáticamente: usá el botón de copiar.",
+      );
       if (creado.advertenciaCupo) {
         setAdvertencia("El tour no tiene cupos libres. El link no reserva lugar y fallará al enviarse si sigue lleno.");
       }
@@ -76,7 +81,10 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
 
   const copiar = async (token: string) => {
     const url = `${window.location.origin}/registro/${token}`;
-    await navigator.clipboard.writeText(url);
+    if (!(await copiarAlPortapapeles(url))) {
+      notify.error("No pudimos copiar el link. Seleccionalo manualmente.");
+      return;
+    }
     setCopiedToken(token);
     notify.success("Link copiado.");
   };

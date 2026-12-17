@@ -30,7 +30,7 @@ export interface RoleRecord {
   activo: boolean;
 }
 
-const RESOURCES: PermissionResource[] = [
+export const PERMISSION_RESOURCES: PermissionResource[] = [
   "dashboard",
   "vagos",
   "guias",
@@ -47,16 +47,17 @@ const RESOURCES: PermissionResource[] = [
   "roles",
 ];
 
+export const PERMISSION_ACTIONS: PermissionAction[] = ["view", "create", "update", "delete"];
+
 const none: ResourcePermissions = {};
 const viewOnly: ResourcePermissions = { view: true };
-const viewManage: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 const full: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 
 function buildMap(
   overrides: Partial<Record<PermissionResource, ResourcePermissions>>,
 ): RolePermissionMap {
   const map = {} as RolePermissionMap;
-  for (const resource of RESOURCES) {
+  for (const resource of PERMISSION_RESOURCES) {
     map[resource] = overrides[resource] ?? none;
   }
   return map;
@@ -71,7 +72,7 @@ export const DEFAULT_ROLE_RECORDS: RoleRecord[] = [
     restringeToursAsignados: false,
     verFinanzas: true,
     activo: true,
-    permisos: buildMap(Object.fromEntries(RESOURCES.map((r) => [r, full])) as Record<
+    permisos: buildMap(Object.fromEntries(PERMISSION_RESOURCES.map((r) => [r, full])) as Record<
       PermissionResource,
       ResourcePermissions
     >),
@@ -79,15 +80,14 @@ export const DEFAULT_ROLE_RECORDS: RoleRecord[] = [
   {
     id: "guia",
     nombre: "Guía",
-    descripcion: "Opera tours asignados, vagos y transporte sin finanzas globales.",
+    descripcion: "Consulta los tours asignados y los viajeros inscritos en ellos, sin finanzas globales.",
     esSistema: true,
     restringeToursAsignados: true,
     verFinanzas: false,
     activo: true,
     permisos: buildMap({
       dashboard: viewOnly,
-      vagos: viewManage,
-      transporte: viewManage,
+      vagos: viewOnly,
       tours: viewOnly,
       calendario: viewOnly,
     }),

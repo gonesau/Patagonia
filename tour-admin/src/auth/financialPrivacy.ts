@@ -1,4 +1,3 @@
-import type { Inscripcion } from "@/types/inscripcion.types";
 import type { TourOcurrencia } from "@/types/tour.types";
 import { canViewFinancial, getDefaultRoleById, type Role } from "@/domain/roles";
 import type { UserRole } from "@/types/usuario.types";
@@ -23,21 +22,4 @@ export function stripTourFinancials(
     return tour;
   }
   return { ...tour, precioVenta: 0, costoTransporte: 0, costosExtras: 0 };
-}
-
-export function stripInscripcionFinancials(
-  inscripcion: Inscripcion,
-  role: UserRole | Role | null | undefined,
-): Inscripcion {
-  if (resolveFinancialAccess(role)) {
-    return inscripcion;
-  }
-  return {
-    ...inscripcion,
-    montoTotal: 0,
-    montoCobrado: 0,
-    montoDevuelto: 0,
-    montoPagado: 0,
-    estadoPago: "pendiente",
-  };
 }

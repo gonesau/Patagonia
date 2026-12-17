@@ -13,14 +13,12 @@ import type { NotificacionRegistro } from "@/types/notificacion.types";
 interface TourOperacionesPanelProps {
   tourId: string;
   driveFolderUrl?: string;
-  onDriveFolderCreated: (url: string) => void;
   onReloadTour: () => Promise<void>;
 }
 
 export function TourOperacionesPanel({
   tourId,
   driveFolderUrl,
-  onDriveFolderCreated,
   onReloadTour,
 }: TourOperacionesPanelProps) {
   const [historial, setHistorial] = useState<NotificacionRegistro[]>([]);
@@ -50,8 +48,7 @@ export function TourOperacionesPanel({
     setIsCreatingFolder(true);
     setErrorMessage(null);
     try {
-      const result = await notificacionesService.createDriveFolder(tourId);
-      onDriveFolderCreated(result.url);
+      await notificacionesService.createDriveFolder(tourId);
       await onReloadTour();
       notify.success("Carpeta de Drive creada.");
     } catch (error) {

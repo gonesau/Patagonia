@@ -1,8 +1,10 @@
 import { z } from "zod";
 import type { DatosRegistroPublico } from "@/services/registroLinkService";
 import { normalizeDui, onlyDigits } from "@/utils/inputMasks";
+import { identidadEnlaceSchema, type IdentidadEnlaceValues } from "@/utils/validaciones";
 
 export type CampoRegistro = keyof DatosRegistroPublico;
+export type CampoIdentidad = keyof IdentidadEnlaceValues;
 export type ErroresRegistro = Partial<Record<CampoRegistro, string>>;
 
 const MENSAJE_TELEFONO = "Escribí 8 dígitos, por ejemplo 7012-3456.";
@@ -63,6 +65,19 @@ export function validarCampos(datos: DatosRegistroPublico, campos: readonly Camp
   }, {});
 }
 
-export function validarIdentificador(valor: string): string | undefined {
-  return valor.trim().length === 0 ? "Escribí tu DUI, correo o WhatsApp para continuar." : undefined;
+export type ErroresIdentidad = Partial<Record<CampoIdentidad, string>>;
+
+export function validarIdentidadEnlace(identidad: IdentidadEnlaceValues): ErroresIdentidad {
+  const resultado = identidadEnlaceSchema.safeParse(identidad);
+  if (resultado.success) {
+    return {};
+  }
+  return resultado.error.issues.reduce<ErroresIdentidad>((errores, issue) => {
+    const campo = issue.path[0];
+    return isCampoIdentidad(campo) && !errores[campo] ? { ...errores, [campo]: issue.message } : errores;
+  }, {});
+}
+
+function isCampoIdentidad(campo: unknown): campo is CampoIdentidad {
+  return campo === "dui" || campo === "email";
 }

@@ -1,4 +1,5 @@
 import type { FormEventHandler } from "react";
+import { CreditCard } from "lucide-react";
 import type { UseFormReturn } from "react-hook-form";
 import { EntityFormModal } from "@/components/entity/EntityFormModal";
 import { Button } from "@/components/ui/Button";
@@ -183,6 +184,21 @@ export function TourFormModal({
           {...form.register("costosExtras", { valueAsNumber: true })}
           error={form.formState.errors.costosExtras?.message}
         />
+        <div className="flex items-start gap-2 md:col-span-2">
+          <CreditCard aria-hidden="true" className="mt-8 shrink-0 text-accent" size={20} />
+          <div className="min-w-0 flex-1">
+            <Input
+              label="Link de pago Wompi"
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              placeholder="https://checkout.wompi.sv/l/..."
+              hint="Opcional. Pegá el link generado en tu panel de Wompi para este viaje; se mostrará al viajero al inscribirse."
+              {...form.register("linkPagoWompi")}
+              error={form.formState.errors.linkPagoWompi?.message}
+            />
+          </div>
+        </div>
       </div>
       <label className="flex items-center gap-2 text-sm">
         <input type="checkbox" {...form.register("recordatoriosAutomaticosHabilitados")} />

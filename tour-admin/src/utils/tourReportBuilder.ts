@@ -9,6 +9,9 @@ import { formatPhone } from "@/utils/inputMasks";
 import { ServiceError } from "@/services/serviceErrors";
 import type { TourVagosPdfData } from "@/utils/pdf.utils";
 
+// The report also reads pagos and devoluciones, which Firestore only serves to roles with verFinanzas.
+const FINANCIAL_REPORT_ACCESS = { canViewFinancials: true };
+
 function toDateTime(value: Date): string {
   return new Intl.DateTimeFormat("es-SV", {
     dateStyle: "full",
@@ -35,7 +38,7 @@ function formatContact(email?: string, telefono?: string): string {
 export async function buildTourVagosReport(tourId: string): Promise<TourVagosPdfData> {
   const [selectedTour, inscripciones, pagos, devoluciones] = await Promise.all([
     toursService.getById(tourId),
-    inscripcionesService.listByTour(tourId),
+    inscripcionesService.listByTour(tourId, FINANCIAL_REPORT_ACCESS),
     pagosService.listByTour(tourId),
     devolucionesService.listByTour(tourId),
   ]);

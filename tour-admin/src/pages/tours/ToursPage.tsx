@@ -13,7 +13,6 @@ import { invalidateOperationalQueries } from "@/hooks/queries/invalidateEntityQu
 import { toursService } from "@/services/toursService";
 import { softDeleteWithUndo } from "@/services/softDeleteFeedback";
 import { notify } from "@/services/notify";
-import { transporteService } from "@/services/transporteService";
 import { uploadAdminFile } from "@/services/storageUploadService";
 import { comprasService } from "@/services/comprasService";
 import { tourFormSchema, type TourFormValues } from "@/utils/validaciones";
@@ -49,6 +48,7 @@ import {
 import type { ComprobanteAdjunto } from "@/types/comprobante.types";
 import { submitFailure, type SubmitResult } from "@/types/submitResult.types";
 import { useToursPageState } from "./hooks/useToursPageState";
+import { useTransporteUnits } from "./hooks/useTransporteUnits";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import { buildTourVagosReport } from "@/utils/tourReportBuilder";
 import { generateTourVagosPdf } from "@/utils/pdf.utils";
@@ -73,6 +73,7 @@ const defaultValues: TourFormValues = {
   transporteId: "",
   costoTransporte: 0,
   costosExtras: 0,
+  linkPagoWompi: "",
   recordatoriosAutomaticosHabilitados: true,
 };
 
@@ -96,9 +97,12 @@ function addDays(base: Date, days: number): Date {
 
 export function ToursPage() {
   const { profile } = useAuth();
-  const { canViewFinancial, can, isReadOnly } = usePermissions();
+  const { canViewFinancial, can, isReadOnly, restrictsAssignedTours } = usePermissions();
   const isAdmin = can("manage", "tours") || can("create", "tours");
-  const toursReadOnly = isReadOnly("tours");
+  const canViewTransporte = can("view", "transporte");
+  // The rules never let a role restricted to assigned tours enroll, edit or remove inscripciones.
+  const canWriteInscripciones = isAdmin && !restrictsAssignedTours;
+  const isInscripcionesReadOnly = isReadOnly("tours") || restrictsAssignedTours;
   const canVerFinanzasEnReportes = canViewFinancial;
   const [searchParams, setSearchParams] = useSearchParams();
   const {
@@ -157,7 +161,7 @@ export function ToursPage() {
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(false);
   const [isInscribirVagoModalOpen, setIsInscribirVagoModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
-  const [unidadesTransporte, setUnidadesTransporte] = useState<Transporte[]>([]);
+  const unidadesTransporte = useTransporteUnits(isAdmin && canViewTransporte && !restrictsAssignedTours);
   const [transporteDisponibles, setTransporteDisponibles] = useState<Transporte[]>([]);
   const [capacidadAdvertencia, setCapacidadAdvertencia] = useState<string | null>(null);
   const [pagoInscripcionTarget, setPagoInscripcionTarget] = useState<Inscripcion | null>(null);
@@ -175,13 +179,6 @@ export function ToursPage() {
   const fechaInicioWatch = useWatch({ control: form.control, name: "fechaInicio" });
   const transporteIdWatch = useWatch({ control: form.control, name: "transporteId" });
   const cupoMaxWatch = useWatch({ control: form.control, name: "cupoMaximo" }) ?? 0;
-
-  useEffect(() => {
-    if (!isAdmin) {
-      return;
-    }
-    void transporteService.list().then(setUnidadesTransporte);
-  }, [isAdmin]);
 
   useEffect(() => {
     if (!fechaInicioWatch || unidadesTransporte.length === 0) {
@@ -269,6 +266,7 @@ export function ToursPage() {
       transporteId: tour.transporteId ?? "",
       costoTransporte: tour.costoTransporte ?? 0,
       costosExtras: tour.costosExtras ?? 0,
+      linkPagoWompi: "",
       recordatoriosAutomaticosHabilitados: tour.recordatoriosAutomaticosHabilitados !== false,
     });
     setIsTourModalOpen(true);
@@ -290,6 +288,7 @@ export function ToursPage() {
       transporteId: tour.transporteId ?? "",
       costoTransporte: tour.costoTransporte ?? 0,
       costosExtras: tour.costosExtras ?? 0,
+      linkPagoWompi: tour.linkPagoWompi ?? "",
       recordatoriosAutomaticosHabilitados: tour.recordatoriosAutomaticosHabilitados !== false,
     });
     setIsTourModalOpen(true);
@@ -370,6 +369,7 @@ export function ToursPage() {
         transporteId: values.transporteId || undefined,
         costoTransporte: Number(values.costoTransporte ?? 0),
         costosExtras: Number(values.costosExtras ?? 0),
+        linkPagoWompi: values.linkPagoWompi?.trim() ?? "",
         recordatoriosAutomaticosHabilitados: values.recordatoriosAutomaticosHabilitados !== false,
         recordatorio7dEnviado,
         recordatorio1dEnviado,
@@ -592,14 +592,6 @@ export function ToursPage() {
     }
   };
 
-  const handleDriveFolderCreated = async (url: string) => {
-    if (!selectedTourId) {
-      return;
-    }
-    await toursService.update(selectedTourId, { driveFolderUrl: url });
-    await reloadTours();
-  };
-
   const guiaOptions = useMemo<MultiSelectOption[]>(
     () =>
       guias
@@ -706,11 +698,13 @@ export function ToursPage() {
 
           {!isAdmin ? null : (
             <>
-              <div className="flex flex-wrap justify-start gap-3">
-                <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
-                  Inscribir vago
-                </Button>
-              </div>
+              {canWriteInscripciones ? (
+                <div className="flex flex-wrap justify-start gap-3">
+                  <Button onClick={() => setIsInscribirVagoModalOpen(true)} className="inline-flex items-center gap-2">
+                    Inscribir vago
+                  </Button>
+                </div>
+              ) : null}
               <LinkRegistroPanel tourId={selectedTourId} isAdmin={isAdmin} />
             </>
           )}
@@ -719,7 +713,7 @@ export function ToursPage() {
           <VagosInscritosPanel
             tourId={selectedTourId}
             inscripciones={inscripciones}
-            isReadOnly={toursReadOnly}
+            isReadOnly={isInscripcionesReadOnly}
             canViewFinancial={canViewFinancial}
             isExportingPdf={isExportingPdf}
             onRegistrarPago={(inscripcion) => setPagoInscripcionTarget(inscripcion)}
@@ -746,7 +740,6 @@ export function ToursPage() {
               <TourOperacionesPanel
                 driveFolderUrl={selectedTour?.driveFolderUrl}
                 tourId={selectedTourId}
-                onDriveFolderCreated={(url) => void handleDriveFolderCreated(url)}
                 onReloadTour={async () => {
                   await reloadTours();
                   await loadDetailData(selectedTourId);
@@ -765,7 +758,7 @@ export function ToursPage() {
         isOpen={isInscribirVagoModalOpen}
         onClose={() => setIsInscribirVagoModalOpen(false)}
         cuposDisponibles={cuposDisponibles}
-        isReadOnly={toursReadOnly}
+        isReadOnly={isInscripcionesReadOnly}
         isSubmitting={isSubmittingInscripcion}
         onSubmit={handleInscribirVago}
         paymentMethods={metodosPagoCatalog}

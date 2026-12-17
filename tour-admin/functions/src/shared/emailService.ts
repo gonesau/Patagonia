@@ -1,8 +1,13 @@
 import { logger } from "firebase-functions";
+import { randomBytes } from "crypto";
 import { getGmailClient } from "./googleClients";
 
 export interface SendEmailInput {
   to: string;
+  from?: string;
+  replyTo?: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   htmlBody: string;
   calendar?: {
@@ -12,6 +17,32 @@ export interface SendEmailInput {
     start: Date;
     end: Date;
   };
+}
+
+const EMAIL_REGEX = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$/;
+
+function validateEmailAddress(email: string): void {
+  if (!email || typeof email !== "string") {
+    throw new Error("Invalid email address.");
+  }
+  if (email.includes("\r") || email.includes("\n") || email.includes(" ") || email.includes("<") || email.includes(">")) {
+    throw new Error("Invalid email address.");
+  }
+  if (!EMAIL_REGEX.test(email)) {
+    throw new Error("Invalid email address.");
+  }
+}
+
+function sanitizeHeaderValue(value: string): string {
+  return value.replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+}
+
+function encodeSubjectRfc2047(value: string): string {
+  if (/^[\x20-\x7e]*$/.test(value)) {
+    return value;
+  }
+  const encoded = Buffer.from(value, "utf-8").toString("base64");
+  return `=?UTF-8?B?${encoded}?=`;
 }
 
 function buildIcsAttachment(eventData: NonNullable<SendEmailInput["calendar"]>): string {
@@ -29,14 +60,55 @@ function buildIcsAttachment(eventData: NonNullable<SendEmailInput["calendar"]>):
   return calendar.toString();
 }
 
+function generateBoundary(): string {
+  return `boundary_${randomBytes(16).toString("hex")}`;
+}
+
+function validateBoundaryNotInBody(boundary: string, body: string): void {
+  if (body.includes(`--${boundary}`)) {
+    throw new Error("Boundary collision detected.");
+  }
+}
+
 function toRawEmail(input: SendEmailInput): string {
-  const boundary = "patagonia-multipart-boundary";
+  const boundary = generateBoundary();
   const icsBody = input.calendar ? buildIcsAttachment(input.calendar) : "";
+  
+  validateBoundaryNotInBody(boundary, input.htmlBody);
+  if (icsBody) {
+    validateBoundaryNotInBody(boundary, icsBody);
+  }
+
+  const sanitizedTo = sanitizeHeaderValue(input.to);
+  const sanitizedSubject = sanitizeHeaderValue(input.subject);
+  const encodedSubject = encodeSubjectRfc2047(sanitizedSubject);
+
+  const headers: string[] = [
+    `To: ${sanitizedTo}`,
+  ];
+
+  if (input.from) {
+    headers.push(`From: ${sanitizeHeaderValue(input.from)}`);
+  }
+
+  if (input.replyTo) {
+    headers.push(`Reply-To: ${sanitizeHeaderValue(input.replyTo)}`);
+  }
+
+  if (input.cc && input.cc.length > 0) {
+    headers.push(`Cc: ${input.cc.map(sanitizeHeaderValue).join(", ")}`);
+  }
+
+  if (input.bcc && input.bcc.length > 0) {
+    headers.push(`Bcc: ${input.bcc.map(sanitizeHeaderValue).join(", ")}`);
+  }
+
+  headers.push("Content-Type: multipart/mixed; boundary=" + boundary);
+  headers.push("MIME-Version: 1.0");
+  headers.push(`Subject: ${encodedSubject}`);
+
   const content = [
-    `To: ${input.to}`,
-    "Content-Type: multipart/mixed; boundary=" + boundary,
-    "MIME-Version: 1.0",
-    `Subject: ${input.subject}`,
+    headers.join("\r\n"),
     "",
     `--${boundary}`,
     "Content-Type: text/html; charset=UTF-8",
@@ -50,17 +122,31 @@ function toRawEmail(input: SendEmailInput): string {
           "Content-Disposition: attachment; filename=evento.ics",
           "",
           icsBody,
-        ].join("\n")
+        ].join("\r\n")
       : "",
     `--${boundary}--`,
   ]
     .filter(Boolean)
-    .join("\n");
+    .join("\r\n");
 
   return Buffer.from(content).toString("base64url");
 }
 
 export async function sendEmail(input: SendEmailInput): Promise<void> {
+  validateEmailAddress(input.to);
+  if (input.from) {
+    validateEmailAddress(input.from);
+  }
+  if (input.replyTo) {
+    validateEmailAddress(input.replyTo);
+  }
+  if (input.cc && input.cc.length > 0) {
+    input.cc.forEach(validateEmailAddress);
+  }
+  if (input.bcc && input.bcc.length > 0) {
+    input.bcc.forEach(validateEmailAddress);
+  }
+  
   const emailMode = process.env.EMAIL_MODE ?? "sandbox";
   if (emailMode === "sandbox") {
     logger.info("EMAIL_MODE sandbox: email registrado sin envío real.", {

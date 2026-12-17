@@ -13,68 +13,52 @@ service cloud.firestore {
       return get(userDocPath());
     }
 
-    function isActiveUser() {
-      return isAuth() && exists(userDocPath()) && userDoc().data.activo == true;
-    }
-
-    function userRoleId() {
-      return isActiveUser() ? userDoc().data.rol : null;
-    }
-
     function roleDocPath() {
-      return /databases/$(database)/documents/roles/$(userRoleId());
-    }
-
-    function hasRoleDoc() {
-      return isActiveUser() && userRoleId() != null && exists(roleDocPath());
+      return /databases/$(database)/documents/roles/$(userDoc().data.rol);
     }
 
     function roleDoc() {
       return get(roleDocPath());
     }
 
-    function legacyRole(role) {
-      return isActiveUser() && userDoc().data.rol == role;
+    // Single source of truth for "who can do anything at all": the user must be
+    // active and point to an existing, non-disabled role document. A user without
+    // a role document has no access (the legacy role-name fallback was removed).
+    function isActiveUser() {
+      return isAuth()
+        && exists(userDocPath())
+        && userDoc().data.activo == true
+        && userDoc().data.rol is string
+        && exists(roleDocPath())
+        && roleDoc().data.activo != false;
     }
 
     function hasPerm(resource, action) {
-      return hasRoleDoc()
-        && roleDoc().data.activo != false
+      return isActiveUser()
         && roleDoc().data.permisos[resource][action] == true
         && (action == 'view' || roleDoc().data.permisos[resource].view == true);
     }
 
-    // Fallback while roles/{id} is not seeded yet.
-    function hasPermOrLegacyAdmin(resource, action) {
-      return hasPerm(resource, action)
-        || (legacyRole('admin') && !exists(roleDocPath()));
-    }
-
-    function isAdmin() {
-      return hasPermOrLegacyAdmin('administracion', 'view') || legacyRole('admin');
+    function hasFinanceAccess() {
+      return isActiveUser() && roleDoc().data.verFinanzas == true;
     }
 
     function isGuia() {
-      return (hasRoleDoc() && roleDoc().data.restringeToursAsignados == true)
-        || legacyRole('guia');
+      return isActiveUser() && roleDoc().data.restringeToursAsignados == true;
     }
 
-    function isOperador() {
-      return legacyRole('operador')
-        || (hasRoleDoc()
-          && roleDoc().data.restringeToursAsignados != true
-          && hasPerm('tours', 'view')
-          && !hasPerm('administracion', 'view'));
+    function unrestrictedRole() {
+      return isActiveUser() && roleDoc().data.restringeToursAsignados != true;
     }
 
     function userGuiaId() {
-      return isAuth() && exists(userDocPath()) ? userDoc().data.guiaId : null;
+      return userDoc().data.get('guiaId', null);
     }
 
     function isTourAssignedToGuia(tourData) {
       return isGuia() && userGuiaId() != null && (
-        (tourData.guiaId != null && tourData.guiaId == userGuiaId()) ||
-        (tourData.guiaIds != null && userGuiaId() in tourData.guiaIds)
+        tourData.get('guiaId', null) == userGuiaId() ||
+        userGuiaId() in tourData.get('guiaIds', [])
       );
     }
 
@@ -82,156 +66,326 @@ service cloud.firestore {
       return /databases/$(database)/documents/tours/$(tourId);
     }
 
+    // The tour document is only fetched when the role is restricted to assigned tours.
+    function canAccessTourData(tourData) {
+      return unrestrictedRole() || isTourAssignedToGuia(tourData);
+    }
+
+    function canAccessTourId(tourId) {
+      return unrestrictedRole()
+        || (tourId is string && exists(tourDocPath(tourId)) && isTourAssignedToGuia(get(tourDocPath(tourId)).data));
+    }
+
+    function canReadTour(tourData) {
+      return hasPerm('tours', 'view') && canAccessTourData(tourData);
+    }
+
+    function canReadTourId(tourId) {
+      return hasPerm('tours', 'view') && canAccessTourId(tourId);
+    }
+
+    function inscripcionFinancialFields() {
+      return ['montoTotal', 'montoPagado', 'montoCobrado', 'montoDevuelto', 'estadoPago'];
+    }
+
+    function touchesInscripcionFinancials() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(inscripcionFinancialFields());
+    }
+
+    // An inscripcion can never be moved to another vago or tour after it is created.
+    function keepsInscripcionIdentity() {
+      return request.resource.data.get('vagoId', null) == resource.data.get('vagoId', null)
+        && request.resource.data.get('tourId', null) == resource.data.get('tourId', null);
+    }
+
+    // Drive folder state (driveCarpeta plus the legacy driveFolderId / driveFolderUrl) is written
+    // by the Admin SDK (functions) only; otherwise a client could point the scheduled revocation
+    // or the photo-link email at an arbitrary folder.
+    function driveFolderFields() {
+      return ['driveCarpeta', 'driveFolderId', 'driveFolderUrl'];
+    }
+
+    function createsTourWithDriveFolder() {
+      return request.resource.data.keys().hasAny(driveFolderFields());
+    }
+
+    function changesTourDriveFolder() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(driveFolderFields());
+    }
+
+    // Rules cannot hide fields, so inscripciones (which carry the financial fields) are only
+    // readable by roles with verFinanzas. Everyone else reads them through the
+    // listarInscripcionesTour callable, which strips the financial fields.
+    function canReadInscripcionesDirectly(tourId) {
+      return canReadTourId(tourId) && hasFinanceAccess();
+    }
+
+    // Cross-tour queries (collectionGroup) cannot be scoped to a tour, so they are limited to
+    // unrestricted roles with finance access. Rules are OR-ed: this predicate must never be
+    // broader than canReadInscripcionesDirectly for any single tour.
+    function canReadInscripcionesAcrossTours() {
+      return hasPerm('tours', 'view') && hasFinanceAccess() && unrestrictedRole();
+    }
+
+    // A "permanent delete" is a soft-delete update that stamps these markers; it must
+    // require the delete permission, not just update.
+    function permanentDeleteMarkers() {
+      return ['eliminadoDefinitivamente', 'eliminadoEn', 'eliminadoPor'];
+    }
+
+    function touchesPermanentDeleteMarkers() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(permanentDeleteMarkers());
+    }
+
+    function canUpdateRecord(resourceName) {
+      return hasPerm(resourceName, 'update')
+        && (!touchesPermanentDeleteMarkers() || hasPerm(resourceName, 'delete'));
+    }
+
+    // vagos.guiaIdsConAcceso is derived by Cloud Functions from the active inscripciones;
+    // clients must never write it.
+    function createsVagoWithGuideAccess() {
+      return 'guiaIdsConAcceso' in request.resource.data;
+    }
+
+    function changesVagoGuideAccess() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['guiaIdsConAcceso']);
+    }
+
+    // A restricted role only reads vagos enrolled in its assigned tours. Queries must use
+    // where('guiaIdsConAcceso', 'array-contains', guiaId) to satisfy this rule.
+    function canReadVagoAsGuia() {
+      return isGuia() && userGuiaId() != null && userGuiaId() in resource.data.guiaIdsConAcceso;
+    }
+
+    // usuarios_sistema: fields editable with usuarios.update alone.
+    function plainUserFields() {
+      return ['nombre', 'actualizadoEn'];
+    }
+
+    // usuarios_sistema: fields that decide access or identity; they also need roles.update.
+    function privilegedUserFields() {
+      return ['rol', 'guiaId', 'activo', 'eliminadoDefinitivamente', 'eliminadoEn', 'eliminadoPor', 'invitacionPendiente', 'email'];
+    }
+
+    function changedUserFields() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function canEditUserFields() {
+      return changedUserFields().hasOnly(plainUserFields())
+        || (hasPerm('roles', 'update') && changedUserFields().hasOnly(plainUserFields().concat(privilegedUserFields())));
+    }
+
+    function isCallerAdminRole() {
+      return userDoc().data.rol == 'admin';
+    }
+
+    // Only an admin may touch an admin account or hand out the admin role.
+    function touchesAdminAccount() {
+      return resource.data.get('rol', null) == 'admin' || request.resource.data.get('rol', null) == 'admin';
+    }
+
+    function canUpdateOwnUserDoc(userId) {
+      return isActiveUser()
+        && request.auth.uid == userId
+        && changedUserFields().hasOnly(['ultimoAcceso', 'actualizadoEn']);
+    }
+
+    function canManageOtherUserDoc(userId) {
+      return hasPerm('usuarios', 'update')
+        && request.auth.uid != userId
+        && canEditUserFields()
+        && (!touchesAdminAccount() || isCallerAdminRole());
+    }
+
     match /roles/{roleId} {
       allow read: if isActiveUser();
       allow write: if false;
     }
 
+    // Restricted roles (guides) never write vagos, whatever their role document says.
     match /vagos/{vagoId} {
-      allow read: if hasPermOrLegacyAdmin('vagos', 'view');
-      allow create: if hasPermOrLegacyAdmin('vagos', 'create');
-      allow update: if hasPermOrLegacyAdmin('vagos', 'update');
-      allow delete: if hasPermOrLegacyAdmin('vagos', 'delete');
+      allow read: if hasPerm('vagos', 'view') && (unrestrictedRole() || canReadVagoAsGuia());
+      allow create: if hasPerm('vagos', 'create') && unrestrictedRole() && !createsVagoWithGuideAccess();
+      allow update: if canUpdateRecord('vagos') && unrestrictedRole() && !changesVagoGuideAccess();
+      allow delete: if hasPerm('vagos', 'delete') && unrestrictedRole();
     }
 
     match /tour_plantillas/{plantillaId} {
-      allow read: if hasPermOrLegacyAdmin('plantillas', 'view');
-      allow create: if hasPermOrLegacyAdmin('plantillas', 'create');
-      allow update: if hasPermOrLegacyAdmin('plantillas', 'update');
-      allow delete: if hasPermOrLegacyAdmin('plantillas', 'delete');
+      allow read: if hasPerm('plantillas', 'view');
+      allow create: if hasPerm('plantillas', 'create');
+      allow update: if canUpdateRecord('plantillas');
+      allow delete: if hasPerm('plantillas', 'delete');
     }
 
     match /tours/{tourId} {
-      allow read: if hasPermOrLegacyAdmin('tours', 'view')
-        || isOperador()
-        || isTourAssignedToGuia(resource.data);
-      allow create: if hasPermOrLegacyAdmin('tours', 'create');
-      allow update: if hasPermOrLegacyAdmin('tours', 'update');
-      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
+      allow read: if canReadTour(resource.data);
+      allow create: if hasPerm('tours', 'create')
+        && canAccessTourData(request.resource.data)
+        && !createsTourWithDriveFolder();
+      // Both versions are checked so a restricted role cannot reassign a tour away from itself.
+      allow update: if canUpdateRecord('tours')
+        && canAccessTourData(resource.data)
+        && canAccessTourData(request.resource.data)
+        && !changesTourDriveFolder();
+      allow delete: if hasPerm('tours', 'delete') && canAccessTourData(resource.data);
 
+      // Restricted roles (guides) only read their tours; they never enroll, edit or remove
+      // inscripciones, whatever their role document grants.
       match /inscripciones/{inscripcionId} {
-        allow read: if hasPermOrLegacyAdmin('tours', 'view')
-          || isOperador()
-          || isTourAssignedToGuia(get(tourDocPath(tourId)).data);
-        allow create: if hasPermOrLegacyAdmin('tours', 'create') || hasPermOrLegacyAdmin('tours', 'update');
-        allow update: if hasPermOrLegacyAdmin('tours', 'update');
-        allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
+        allow read: if canReadInscripcionesDirectly(tourId);
+        allow create: if (hasPerm('tours', 'create') || hasPerm('tours', 'update'))
+          && unrestrictedRole()
+          && request.resource.data.get('vagoId', null) is string;
+        allow update: if hasPerm('tours', 'update')
+          && unrestrictedRole()
+          && keepsInscripcionIdentity()
+          && (!touchesInscripcionFinancials() || hasFinanceAccess());
+        allow delete: if hasPerm('tours', 'delete') && unrestrictedRole();
       }
 
       match /compras/{compraId} {
-        allow read: if hasPermOrLegacyAdmin('compras', 'view');
-        allow create: if hasPermOrLegacyAdmin('compras', 'create');
-        allow update: if hasPermOrLegacyAdmin('compras', 'update');
-        allow delete: if hasPermOrLegacyAdmin('compras', 'delete');
+        allow read: if hasPerm('compras', 'view');
+        allow create: if hasPerm('compras', 'create');
+        allow update: if hasPerm('compras', 'update');
+        allow delete: if hasPerm('compras', 'delete');
       }
+    }
+
+    // Read-only: enables collectionGroup('inscripciones') queries (vago history). Writes are
+    // still governed exclusively by tours/{tourId}/inscripciones.
+    match /{path=**}/inscripciones/{inscripcionId} {
+      allow read: if canReadInscripcionesAcrossTours();
     }
 
     match /guias/{guiaId} {
       allow read: if isActiveUser();
-      allow create: if hasPermOrLegacyAdmin('guias', 'create');
-      allow update: if hasPermOrLegacyAdmin('guias', 'update');
-      allow delete: if hasPermOrLegacyAdmin('guias', 'delete');
+      allow create: if hasPerm('guias', 'create');
+      allow update: if canUpdateRecord('guias');
+      allow delete: if hasPerm('guias', 'delete');
+
       match /documentos/{docId} {
-        allow read: if hasPermOrLegacyAdmin('guias', 'view') || (isGuia() && userGuiaId() == guiaId);
-        allow write: if hasPermOrLegacyAdmin('guias', 'update');
+        allow read: if hasPerm('guias', 'view') || (isGuia() && userGuiaId() == guiaId);
+        allow create: if hasPerm('guias', 'create');
+        allow update: if hasPerm('guias', 'update');
+        allow delete: if hasPerm('guias', 'delete');
       }
     }
 
+    // The fleet is a global catalog: it needs an explicit transporte permission AND a role that
+    // is not restricted to assigned tours, whatever the role document grants.
     match /transporte/{transporteId} {
-      allow read: if isActiveUser() && (
-        hasPermOrLegacyAdmin('transporte', 'view') || isGuia() || isOperador() || isAdmin()
-      );
-      allow create: if hasPermOrLegacyAdmin('transporte', 'create');
-      allow update: if hasPermOrLegacyAdmin('transporte', 'update');
-      allow delete: if hasPermOrLegacyAdmin('transporte', 'delete');
+      allow read: if hasPerm('transporte', 'view') && unrestrictedRole();
+      allow create: if hasPerm('transporte', 'create') && unrestrictedRole();
+      allow update: if canUpdateRecord('transporte') && unrestrictedRole();
+      allow delete: if hasPerm('transporte', 'delete') && unrestrictedRole();
     }
 
     match /compras/{compraId} {
-      allow read: if hasPermOrLegacyAdmin('compras', 'view');
-      allow create: if hasPermOrLegacyAdmin('compras', 'create');
-      allow update: if hasPermOrLegacyAdmin('compras', 'update');
-      allow delete: if hasPermOrLegacyAdmin('compras', 'delete');
+      allow read: if hasPerm('compras', 'view');
+      allow create: if hasPerm('compras', 'create');
+      allow update: if hasPerm('compras', 'update');
+      allow delete: if hasPerm('compras', 'delete');
     }
 
     match /pagos/{pagoId} {
-      allow read: if hasPermOrLegacyAdmin('tours', 'view') && (
-        hasRoleDoc() ? roleDoc().data.verFinanzas == true : legacyRole('admin')
-      );
-      allow create: if hasPermOrLegacyAdmin('tours', 'update');
-      allow update: if hasPermOrLegacyAdmin('tours', 'update');
-      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
+      allow read: if hasPerm('tours', 'view') && hasFinanceAccess();
+      allow create: if hasPerm('tours', 'update') && hasFinanceAccess();
+      allow update: if hasPerm('tours', 'update') && hasFinanceAccess();
+      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess();
     }
 
     match /devoluciones/{devolucionId} {
-      allow read: if hasPermOrLegacyAdmin('tours', 'view') && (
-        hasRoleDoc() ? roleDoc().data.verFinanzas == true : legacyRole('admin')
-      );
-      allow create: if hasPermOrLegacyAdmin('tours', 'update');
-      allow update: if hasPermOrLegacyAdmin('tours', 'update');
-      allow delete: if hasPermOrLegacyAdmin('tours', 'delete');
+      allow read: if hasPerm('tours', 'view') && hasFinanceAccess();
+      allow create: if hasPerm('tours', 'update') && hasFinanceAccess();
+      allow update: if hasPerm('tours', 'update') && hasFinanceAccess();
+      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess();
     }
 
     match /usuarios_sistema/{userId} {
-      allow read: if hasPermOrLegacyAdmin('usuarios', 'view') || (isAuth() && request.auth.uid == userId);
+      allow read: if hasPerm('usuarios', 'view') || (isAuth() && request.auth.uid == userId);
       allow create: if false; // solo Admin SDK / createSystemUser
       allow delete: if false; // soft-delete vía update controlado
-      allow update: if (
-        isAuth()
-        && request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoAcceso', 'actualizadoEn'])
-      ) || (
-        hasPermOrLegacyAdmin('usuarios', 'update')
-        && request.auth.uid != userId
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rol'])
-          || hasPermOrLegacyAdmin('roles', 'update')
-        )
-      );
+      allow update: if canUpdateOwnUserDoc(userId) || canManageOtherUserDoc(userId);
     }
 
     match /categoriasCompra/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /tiposVehiculo/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /relacionesEmergencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /metodosPago/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /estadosGuia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /nivelesExperiencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /terrenos/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPermOrLegacyAdmin('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
+    match /cuentasBancarias/{itemId} {
+      allow read: if isActiveUser();
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if hasPerm('administracion', 'update');
+      allow delete: if hasPerm('administracion', 'delete');
+    }
+
+    match /configuracion_pagos/{docId} {
+      allow read: if isActiveUser();
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if hasPerm('administracion', 'update');
+      allow delete: if hasPerm('administracion', 'delete');
+    }
+
+    // Append-only log: written by the client only to create entries; the Admin SDK
+    // (functions) also writes them. Clients can never edit or remove an entry.
     match /notificaciones/{notifId} {
-      allow read: if hasPermOrLegacyAdmin('tours', 'view') || (isGuia() && resource.data.tourId != null && exists(tourDocPath(resource.data.tourId)) && isTourAssignedToGuia(get(tourDocPath(resource.data.tourId)).data));
-      allow write: if hasPermOrLegacyAdmin('tours', 'update');
+      allow read: if hasPerm('tours', 'view') && canAccessTourId(resource.data.get('tourId', null));
+      allow create: if hasPerm('tours', 'update') && canAccessTourId(request.resource.data.get('tourId', null));
+      allow update, delete: if false;
     }
 
     match /configuracion/{docId} {
-      allow read: if hasPermOrLegacyAdmin('configuracion', 'view');
-      allow write: if hasPermOrLegacyAdmin('configuracion', 'update');
+      allow read: if hasPerm('configuracion', 'view');
+      allow create: if hasPerm('configuracion', 'create');
+      allow update: if hasPerm('configuracion', 'update');
+      allow delete: if hasPerm('configuracion', 'delete');
     }
 
     match /registro_links/{linkId} {
@@ -239,13 +393,18 @@ service cloud.firestore {
     }
 
     match /backups/{backupId} {
-      allow read: if hasPermOrLegacyAdmin('backup', 'view');
+      allow read: if hasPerm('backup', 'view');
       allow write: if false;
     }
 
     match /auditoria/{logId} {
-      allow read: if hasPermOrLegacyAdmin('administracion', 'view');
-      allow create: if isActiveUser() && request.resource.data.usuarioId == request.auth.uid;
+      allow read: if hasPerm('administracion', 'view');
+      allow create: if isActiveUser()
+        && request.resource.data.usuarioId == request.auth.uid
+        && request.resource.data.usuarioEmail == request.auth.token.email
+        && request.resource.data.timestamp == request.time
+        && request.resource.data.accion is string
+        && request.resource.data.entidad is string;
       allow update, delete: if false;
     }
   }

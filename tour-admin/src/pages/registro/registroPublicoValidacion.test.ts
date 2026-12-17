@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validarCampo, validarCampos, validarIdentificador } from "./registroPublicoValidacion";
+import { validarCampo, validarCampos, validarIdentidadEnlace } from "./registroPublicoValidacion";
 
 const datosBase = { nombre: "Ana", apellido: "Lopez", telefono: "7012-3456" };
 
@@ -29,8 +29,23 @@ describe("registroPublicoValidacion", () => {
     expect(validarCampo("fechaNacimiento", "2999-01-01")).toMatch(/futura/);
   });
 
-  it("pide un identificador para buscar el perfil", () => {
-    expect(validarIdentificador("  ")).toBeDefined();
-    expect(validarIdentificador("ana@mail.com")).toBeUndefined();
+  it("exige DUI y correo a la vez para vincular el perfil", () => {
+    expect(validarIdentidadEnlace({ dui: "", email: "" })).toEqual({
+      dui: expect.stringMatching(/DUI/),
+      email: expect.stringMatching(/correo/),
+    });
+    expect(validarIdentidadEnlace({ dui: "01234567-8", email: "" })).toEqual({ email: expect.any(String) });
+    expect(validarIdentidadEnlace({ dui: "", email: "ana@mail.com" })).toEqual({ dui: expect.any(String) });
+  });
+
+  it("rechaza DUI incompleto y correo mal formado al vincular", () => {
+    const errores = validarIdentidadEnlace({ dui: "1234", email: "ana@" });
+    expect(errores.dui).toMatch(/9 dígitos/);
+    expect(errores.email).toMatch(/nombre@ejemplo\.com/);
+  });
+
+  it("acepta DUI con o sin guion y correo con espacios laterales", () => {
+    expect(validarIdentidadEnlace({ dui: "01234567-8", email: " ana@mail.com " })).toEqual({});
+    expect(validarIdentidadEnlace({ dui: "012345678", email: "ana@mail.com" })).toEqual({});
   });
 });
