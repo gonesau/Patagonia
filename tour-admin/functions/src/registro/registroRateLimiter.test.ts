@@ -4,6 +4,8 @@ import type { RegistroLogger } from "./registroLogger.js";
 import {
   calcularClaveRateLimit,
   crearLimitadorRegistro,
+  IP_DESCONOCIDA,
+  MAXIMO_IP_DESCONOCIDA,
   POLITICAS_RATE_LIMIT,
   RateLimitRechazoError,
   VENTANA_RATE_LIMIT_MS,
@@ -105,12 +107,53 @@ describe("crearLimitadorRegistro", () => {
     );
   });
 
-  it.each<RutaRegistro>(["enlazar", "resolver"])("falla cerrado en la ruta de identidad %s", async (ruta) => {
-    const logger = loggerSilencioso();
-    const limitador = crearLimitadorRegistro({ repo: repositorioQueFalla(), logger });
-    await expect(limitador.consumir(ruta, "1.1.1.1", ahora)).rejects.toMatchObject({ motivo: "no_disponible" });
-    expect(logger.error).toHaveBeenCalled();
+  it("la alta nueva tiene un limite por IP y por link mas bajo que el general", () => {
+    expect(POLITICAS_RATE_LIMIT.crear.maximo).toBe(5);
+    expect(POLITICAS_RATE_LIMIT.crear.maximo).toBeLessThan(POLITICAS_RATE_LIMIT.completar.maximo);
+    expect(POLITICAS_RATE_LIMIT.crearPorLink.maximo).toBe(10);
   });
+
+  it("limita la alta nueva por IP", async () => {
+    const limitador = crearLimitadorRegistro({ repo: crearRateLimitRepositoryEnMemoria(), logger: loggerSilencioso() });
+    await consumirVeces(limitador, "crear", "1.1.1.1", POLITICAS_RATE_LIMIT.crear.maximo);
+    await expect(limitador.consumir("crear", "1.1.1.1", ahora)).rejects.toMatchObject({ motivo: "excedido" });
+    await expect(limitador.consumir("crear", "2.2.2.2", ahora)).resolves.toBeUndefined();
+  });
+
+  it("limita por link aunque los intentos vengan de IPs distintas y separa los links", async () => {
+    const limitador = crearLimitadorRegistro({ repo: crearRateLimitRepositoryEnMemoria(), logger: loggerSilencioso() });
+    await consumirVeces(limitador, "crearPorLink", "link-a", POLITICAS_RATE_LIMIT.crearPorLink.maximo);
+    await expect(limitador.consumir("crearPorLink", "link-a", ahora)).rejects.toMatchObject({ motivo: "excedido" });
+    await expect(limitador.consumir("crearPorLink", "link-b", ahora)).resolves.toBeUndefined();
+  });
+
+  it("acota el cubo compartido de IP desconocida a un limite bajo", async () => {
+    const limitador = crearLimitadorRegistro({ repo: crearRateLimitRepositoryEnMemoria(), logger: loggerSilencioso() });
+    expect(POLITICAS_RATE_LIMIT.consultar.maximo).toBeGreaterThan(MAXIMO_IP_DESCONOCIDA);
+    await consumirVeces(limitador, "consultar", IP_DESCONOCIDA, MAXIMO_IP_DESCONOCIDA);
+    await expect(limitador.consumir("consultar", IP_DESCONOCIDA, ahora)).rejects.toMatchObject({ motivo: "excedido" });
+    await expect(limitador.consumir("consultar", "1.1.1.1", ahora)).resolves.toBeUndefined();
+  });
+
+  it("no relaja los limites de rutas ya mas bajos que el cubo desconocido", async () => {
+    const limitador = crearLimitadorRegistro({
+      repo: crearRateLimitRepositoryEnMemoria(),
+      logger: loggerSilencioso(),
+      politicas: { ...POLITICAS_RATE_LIMIT, resolver: { maximo: 2, failClosed: true } },
+    });
+    await consumirVeces(limitador, "resolver", IP_DESCONOCIDA, 2);
+    await expect(limitador.consumir("resolver", IP_DESCONOCIDA, ahora)).rejects.toMatchObject({ motivo: "excedido" });
+  });
+
+  it.each<RutaRegistro>(["enlazar", "resolver", "crear", "crearPorLink"])(
+    "falla cerrado en la ruta sensible %s",
+    async (ruta) => {
+      const logger = loggerSilencioso();
+      const limitador = crearLimitadorRegistro({ repo: repositorioQueFalla(), logger });
+      await expect(limitador.consumir(ruta, "1.1.1.1", ahora)).rejects.toMatchObject({ motivo: "no_disponible" });
+      expect(logger.error).toHaveBeenCalled();
+    },
+  );
 
   it("no incluye la IP en los logs", async () => {
     const logger = loggerSilencioso();

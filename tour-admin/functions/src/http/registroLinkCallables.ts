@@ -1,5 +1,5 @@
 import { logger } from "firebase-functions";
-import { HttpsError, onCall } from "firebase-functions/v2/https";
+import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { firestoreRegistroRepositorio } from "../registro/firestoreRegistroRepositorio.js";
 import {
   completarRegistroLink,
@@ -10,7 +10,7 @@ import {
   resumenLink,
 } from "../registro/registroLinkCore.js";
 import type { DatosAltaPublica, DecisionRegistro } from "../domain/registroIdentidad.js";
-import { aHttpsError, exigirRateLimit } from "./registroLinkHttp.js";
+import { aHttpsError, exigirRateLimit, exigirRateLimitPorLink } from "./registroLinkHttp.js";
 import { assertActiveUserWithPermission } from "../shared/authorization.js";
 import { readRequiredTourId, readPayload } from "../shared/callableInput.js";
 
@@ -121,10 +121,7 @@ export const completarRegistroLinkCallable = onCall(publico, async (request) => 
   if (!token || !identificador) {
     throw new HttpsError("invalid-argument", "token e identificador son obligatorios.");
   }
-  await exigirRateLimit(request, "completar");
-  if (decision === "enlazar") {
-    await exigirRateLimit(request, "enlazar");
-  }
+  await exigirRateLimitDeCompletar(request, decision, token);
   try {
     const resultado = await completarRegistroLink({
       repo: firestoreRegistroRepositorio,
@@ -157,13 +154,32 @@ export const registrarPreferenciaPagoCallable = onCall(publico, async (request) 
   }
   await exigirRateLimit(request, "preferencia");
   try {
-    await registrarPreferenciaPago({ repo: firestoreRegistroRepositorio, token, metodo: request.data?.metodo });
+    await registrarPreferenciaPago({
+      repo: firestoreRegistroRepositorio,
+      token,
+      metodo: request.data?.metodo,
+      ahora: new Date(),
+    });
     logger.info("Preferencia de pago registrada", { metodo: request.data?.metodo });
     return { ok: true };
   } catch (error) {
     throw aHttpsError(error);
   }
 });
+
+async function exigirRateLimitDeCompletar(
+  request: CallableRequest,
+  decision: DecisionRegistro,
+  token: string,
+): Promise<void> {
+  await exigirRateLimit(request, "completar");
+  if (decision === "enlazar") {
+    await exigirRateLimit(request, "enlazar");
+    return;
+  }
+  await exigirRateLimit(request, "crear");
+  await exigirRateLimitPorLink(token);
+}
 
 function leerDatos(value: unknown): DatosAltaPublica {
   const data = value && typeof value === "object" ? (value as Record<string, unknown>) : {};

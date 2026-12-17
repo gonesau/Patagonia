@@ -69,6 +69,22 @@ describe("obtenerTour", () => {
   });
 });
 
+describe("obtenerInscripcion", () => {
+  beforeEach(() => sembrar({ "tours/tour-1/inscripciones/i1": { vagoId: "v1", estado: "cancelado" } }));
+
+  it("lee una inscripcion puntual con su estado", async () => {
+    expect(await firestoreRegistroRepositorio.obtenerInscripcion("tour-1", "i1")).toEqual({
+      id: "i1",
+      vagoId: "v1",
+      estado: "cancelado",
+    });
+  });
+
+  it("devuelve null si la inscripcion no existe", async () => {
+    expect(await firestoreRegistroRepositorio.obtenerInscripcion("tour-1", "inexistente")).toBeNull();
+  });
+});
+
 describe("ejecutarCompletar: vinculacion de un perfil existente", () => {
   beforeEach(() => sembrar());
 

@@ -87,6 +87,10 @@ async function buscarPorCampo(campo: string, valor: string): Promise<VagoRegistr
   return snapshot.docs.map((item) => aVago(item.id, item.data()));
 }
 
+function aInscripcion(id: string, data: FirebaseFirestore.DocumentData): InscripcionActivaDoc {
+  return { id, vagoId: String(data.vagoId ?? ""), estado: String(data.estado ?? "inscrito") };
+}
+
 function aTour(id: string, data: FirebaseFirestore.DocumentData): TourRegistroDoc | null {
   const fechaInicio = asDate(data.fechaInicio);
   if (!fechaInicio) {
@@ -169,14 +173,17 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
 
   async listarInscripciones(tourId) {
     const snapshot = await adminDb.collection("tours").doc(tourId).collection("inscripciones").get();
-    return snapshot.docs.map((item) => {
-      const data = item.data();
-      return {
-        id: item.id,
-        vagoId: String(data.vagoId ?? ""),
-        estado: String(data.estado ?? "inscrito"),
-      } satisfies InscripcionActivaDoc;
-    });
+    return snapshot.docs.map((item) => aInscripcion(item.id, item.data()));
+  },
+
+  async obtenerInscripcion(tourId, inscripcionId) {
+    const snapshot = await adminDb
+      .collection("tours")
+      .doc(tourId)
+      .collection("inscripciones")
+      .doc(inscripcionId)
+      .get();
+    return snapshot.exists ? aInscripcion(snapshot.id, snapshot.data() ?? {}) : null;
   },
 
   async ejecutarCompletar(input) {

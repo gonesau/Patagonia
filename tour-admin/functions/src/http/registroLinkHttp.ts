@@ -1,3 +1,4 @@
+import { isIP } from "node:net";
 import { HttpsError } from "firebase-functions/v2/https";
 import type { CallableRequest } from "firebase-functions/v2/https";
 import { RegistroNegocioError } from "../registro/registroLinkCore.js";
@@ -11,6 +12,7 @@ import { firestoreRateLimitRepository } from "../registro/rateLimitRepository.js
 import { registroLogger } from "../registro/registroLogger.js";
 import {
   crearLimitadorRegistro,
+  IP_DESCONOCIDA,
   RateLimitRechazoError,
   type LimitadorRegistro,
   type RutaRegistro,
@@ -99,7 +101,29 @@ function aHttpsErrorDeRateLimit(error: unknown): HttpsError {
   return new HttpsError("resource-exhausted", "Demasiados intentos. Esperá unos minutos.");
 }
 
-// request.ip lo resuelve Express segun la configuracion de proxy de Cloud Functions; no se lee X-Forwarded-For crudo porque es falsificable.
+export async function exigirRateLimitPorLink(
+  token: string,
+  limitador: LimitadorRegistro = limitadorPorDefecto,
+): Promise<void> {
+  try {
+    await limitador.consumir("crearPorLink", token);
+  } catch (error) {
+    throw aHttpsErrorDeRateLimit(error);
+  }
+}
+
+function valorDeCabecera(valor: string | string[] | undefined): string {
+  return Array.isArray(valor) ? valor.join(",") : (valor ?? "");
+}
+
+// Cloud Run agrega la IP real al FINAL de X-Forwarded-For; las entradas de la izquierda y req.ip las controla el cliente.
 export function ipDe(request: CallableRequest): string {
-  return request.rawRequest?.ip ?? "desconocida";
+  const cabecera = valorDeCabecera(request.rawRequest?.headers?.["x-forwarded-for"]);
+  const entradas = cabecera.split(",").map((entrada) => entrada.trim());
+  const ipDelBalanceador = entradas.reverse().find((entrada) => isIP(entrada) !== 0);
+  if (ipDelBalanceador) {
+    return ipDelBalanceador;
+  }
+  const direccionDelSocket = request.rawRequest?.socket?.remoteAddress;
+  return direccionDelSocket && isIP(direccionDelSocket) !== 0 ? direccionDelSocket : IP_DESCONOCIDA;
 }

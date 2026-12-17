@@ -132,6 +132,7 @@ export interface RegistroRepositorio {
   revocarLink(token: string): Promise<void>;
   buscarCandidatos(identificador: IdentificadorParseado): Promise<VagoRegistroDoc[]>;
   listarInscripciones(tourId: string): Promise<InscripcionActivaDoc[]>;
+  obtenerInscripcion(tourId: string, inscripcionId: string): Promise<InscripcionActivaDoc | null>;
   obtenerDatosPago(): Promise<DatosPagoAlmacenados>;
   guardarPreferenciaPago(input: { tourId: string; inscripcionId: string; metodo: MetodoPagoPreferido }): Promise<void>;
   ejecutarCompletar(input: {
@@ -306,10 +307,13 @@ async function consultarLinkUsado(repo: RegistroRepositorio, link: RegistroLinkD
   };
 }
 
+const MENSAJE_PREFERENCIA_NO_DISPONIBLE = "No fue posible registrar tu preferencia de pago.";
+
 export async function registrarPreferenciaPago(input: {
   repo: RegistroRepositorio;
   token: string;
   metodo: unknown;
+  ahora: Date;
 }): Promise<void> {
   if (!esMetodoPagoPreferido(input.metodo)) {
     throw new RegistroNegocioError("DATOS_INVALIDOS", "El método de pago no es válido.");
@@ -321,11 +325,28 @@ export async function registrarPreferenciaPago(input: {
   if (link.estado !== "usado" || !link.inscripcionId) {
     throw new RegistroNegocioError("DATOS_INVALIDOS", "Primero debes completar tu inscripción.");
   }
+  await exigirInscripcionVigente(input.repo, link.tourId, link.inscripcionId, input.ahora);
   await input.repo.guardarPreferenciaPago({
     tourId: link.tourId,
     inscripcionId: link.inscripcionId,
     metodo: input.metodo,
   });
+}
+
+async function exigirInscripcionVigente(
+  repo: RegistroRepositorio,
+  tourId: string,
+  inscripcionId: string,
+  ahora: Date,
+): Promise<void> {
+  const tour = await repo.obtenerTour(tourId);
+  if (!tour || !tourAdmiteRegistro(tour, ahora)) {
+    throw new RegistroNegocioError("TOUR_NO_DISPONIBLE", MENSAJE_TOUR_NO_DISPONIBLE);
+  }
+  const inscripcion = await repo.obtenerInscripcion(tourId, inscripcionId);
+  if (!inscripcion || inscripcion.estado === "cancelado") {
+    throw new RegistroNegocioError("DATOS_INVALIDOS", MENSAJE_PREFERENCIA_NO_DISPONIBLE);
+  }
 }
 
 async function candidatosDe(

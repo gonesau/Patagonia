@@ -6,6 +6,7 @@ import {
   crearLinkRegistro,
   montoAcordadoInicial,
   registrarPreferenciaPago,
+  RegistroNegocioError,
   resolverIdentidadRegistro,
   type InscripcionActivaDoc,
   type RegistroLinkDoc,
@@ -45,6 +46,7 @@ function repoMemoria(seed?: {
 }): RegistroRepositorio & {
   links: RegistroLinkDoc[];
   preferencias: string[];
+  creadas: InscripcionActivaDoc[];
   creados: number;
   ejecuciones: Array<Parameters<RegistroRepositorio["ejecutarCompletar"]>[0]>;
 } {
@@ -53,10 +55,12 @@ function repoMemoria(seed?: {
   const ejecuciones: Array<Parameters<RegistroRepositorio["ejecutarCompletar"]>[0]> = [];
   const vagos = seed?.vagos ?? [];
   const inscripciones = seed?.inscripciones ?? [];
+  const creadas: InscripcionActivaDoc[] = [];
   let creados = 0;
   return {
     links,
     preferencias,
+    creadas,
     ejecuciones,
     get creados() {
       return creados;
@@ -93,6 +97,9 @@ function repoMemoria(seed?: {
     async listarInscripciones() {
       return inscripciones;
     },
+    async obtenerInscripcion(_tourId, inscripcionId) {
+      return [...inscripciones, ...creadas].find((item) => item.id === inscripcionId) ?? null;
+    },
     async obtenerDatosPago() {
       return {
         cuentas: [{ banco: "Agrícola", titular: "Patagonia", tipoCuenta: "ahorro", numeroCuenta: "123456" }],
@@ -113,6 +120,7 @@ function repoMemoria(seed?: {
       const vagoId = input.plan.tipo === "inscribir_existente" ? input.plan.vagoId : "nuevo";
       link.vagoId = vagoId;
       link.inscripcionId = "ins-1";
+      creadas.push({ id: "ins-1", vagoId, estado: "inscrito" });
       return { vagoId, inscripcionId: "ins-1" };
     },
   };
@@ -211,15 +219,66 @@ describe("opciones de pago en el registro", () => {
   it("guarda la preferencia solo con el link usado y un método válido", async () => {
     const repo = repoMemoria();
     const creado = await crearLinkRegistro({ repo, tourId: "tour-1", creadoPor: "admin", ahora });
-    await expect(registrarPreferenciaPago({ repo, token: creado.token, metodo: "tarjeta" })).rejects.toMatchObject({
-      codigo: "DATOS_INVALIDOS",
-    });
+    await expect(
+      registrarPreferenciaPago({ repo, token: creado.token, metodo: "tarjeta", ahora }),
+    ).rejects.toMatchObject({ codigo: "DATOS_INVALIDOS" });
     const usado = repoMemoria();
     const tokenUsado = await registrar(usado);
-    await registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "transferencia" });
+    await registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "transferencia", ahora });
     expect(usado.preferencias).toEqual(["transferencia"]);
-    await expect(registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "bitcoin" })).rejects.toMatchObject({
-      codigo: "DATOS_INVALIDOS",
+    await expect(
+      registrarPreferenciaPago({ repo: usado, token: tokenUsado, metodo: "bitcoin", ahora }),
+    ).rejects.toMatchObject({ codigo: "DATOS_INVALIDOS" });
+  });
+
+  describe("preferencia de pago sobre un tour o inscripcion no vigente", () => {
+    async function repoConInscripcion() {
+      const repo = repoMemoria();
+      const token = await registrar(repo);
+      return { repo, token };
+    }
+
+    it.each([
+      ["cancelado", { cancelado: true }],
+      ["eliminado", { eliminado: true }],
+      ["ya iniciado", { fechaInicio: new Date("2026-09-08T11:00:00.000Z") }],
+    ])("rechaza con error de negocio generico si el tour esta %s", async (_nombre, tour) => {
+      const { repo, token } = await repoConInscripcion();
+      const repoNoVigente = { ...repo, obtenerTour: async () => ({ ...tourBase(), ...tour }) };
+      await expect(
+        registrarPreferenciaPago({ repo: repoNoVigente, token, metodo: "efectivo", ahora }),
+      ).rejects.toMatchObject({ codigo: "TOUR_NO_DISPONIBLE" });
+      expect(repo.preferencias).toEqual([]);
+    });
+
+    it("rechaza si el tour ya no existe", async () => {
+      const { repo, token } = await repoConInscripcion();
+      const repoSinTour = { ...repo, obtenerTour: async () => null };
+      await expect(
+        registrarPreferenciaPago({ repo: repoSinTour, token, metodo: "efectivo", ahora }),
+      ).rejects.toMatchObject({ codigo: "TOUR_NO_DISPONIBLE" });
+      expect(repo.preferencias).toEqual([]);
+    });
+
+    it("rechaza si la inscripcion fue cancelada", async () => {
+      const { repo, token } = await repoConInscripcion();
+      repo.creadas.forEach((inscripcion) => {
+        inscripcion.estado = "cancelado";
+      });
+      await expect(registrarPreferenciaPago({ repo, token, metodo: "efectivo", ahora })).rejects.toMatchObject({
+        codigo: "DATOS_INVALIDOS",
+        message: "No fue posible registrar tu preferencia de pago.",
+      });
+      expect(repo.preferencias).toEqual([]);
+    });
+
+    it("rechaza si la inscripcion ya no existe", async () => {
+      const { repo, token } = await repoConInscripcion();
+      repo.creadas.length = 0;
+      await expect(registrarPreferenciaPago({ repo, token, metodo: "efectivo", ahora })).rejects.toBeInstanceOf(
+        RegistroNegocioError,
+      );
+      expect(repo.preferencias).toEqual([]);
     });
   });
 });

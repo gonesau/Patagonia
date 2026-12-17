@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   guardarPreferenciaPago: vi.fn(),
   ejecutarCompletar: vi.fn(),
   exigirRateLimit: vi.fn(),
+  exigirRateLimitPorLink: vi.fn(),
+  obtenerInscripcion: vi.fn(),
 }));
 
 vi.mock("firebase-functions", () => ({ logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
@@ -25,6 +27,7 @@ vi.mock("../registro/firestoreRegistroRepositorio.js", () => ({
     obtenerTour: mocks.obtenerTour,
     crearLink: mocks.crearLink,
     listarInscripciones: mocks.listarInscripciones,
+    obtenerInscripcion: mocks.obtenerInscripcion,
     listarLinks: mocks.listarLinks,
     obtenerLink: mocks.obtenerLink,
     revocarLink: mocks.revocarLink,
@@ -37,6 +40,7 @@ vi.mock("../registro/firestoreRegistroRepositorio.js", () => ({
 vi.mock("./registroLinkHttp.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./registroLinkHttp.js")>()),
   exigirRateLimit: mocks.exigirRateLimit,
+  exigirRateLimitPorLink: mocks.exigirRateLimitPorLink,
 }));
 
 import { fakeAdminDb } from "../testing/fakeAdminDb";
@@ -231,6 +235,8 @@ describe("registroLinkCallables public rate limiting", () => {
     seedDatabase();
     vi.resetAllMocks();
     mocks.exigirRateLimit.mockResolvedValue(undefined);
+    mocks.exigirRateLimitPorLink.mockResolvedValue(undefined);
+    mocks.obtenerInscripcion.mockResolvedValue({ id: "ins-1", vagoId: "v1", estado: "inscrito" });
     mocks.obtenerLink.mockResolvedValue(linkPendiente());
     mocks.obtenerTour.mockImplementation(async (id: string) => tourDisponible(id));
     mocks.listarInscripciones.mockResolvedValue([]);
@@ -254,18 +260,47 @@ describe("registroLinkCallables public rate limiting", () => {
     expect(routesConsumed()).toEqual(["resolver"]);
   });
 
-  it("completar with decision crear consumes only the completar route", async () => {
+  it("completar with decision crear consumes the completar and crear routes plus the per-link budget", async () => {
     await completarRegistroLinkCallable
       .run(buildRequest(undefined, { token: "tok", identificador: "a@b.com", decision: "crear", datos: {} }))
       .catch(() => undefined);
-    expect(routesConsumed()).toEqual(["completar"]);
+    expect(routesConsumed()).toEqual(["completar", "crear"]);
+    expect(mocks.exigirRateLimitPorLink).toHaveBeenCalledWith("tok");
   });
 
-  it("completar with decision enlazar also consumes the enlazar route", async () => {
+  it("completar with decision enlazar also consumes the enlazar route and not the crear budgets", async () => {
     await completarRegistroLinkCallable
       .run(buildRequest(undefined, { token: "tok", identificador: "012345678", decision: "enlazar", datos: {} }))
       .catch(() => undefined);
     expect(routesConsumed()).toEqual(["completar", "enlazar"]);
+    expect(mocks.exigirRateLimitPorLink).not.toHaveBeenCalled();
+  });
+
+  it("crear is rejected before touching the repository when the per-IP crear budget is exhausted", async () => {
+    mocks.exigirRateLimit.mockImplementation(async (_request: unknown, ruta: string) => {
+      if (ruta === "crear") {
+        throw new HttpsError("resource-exhausted", "Demasiados intentos. Esperá unos minutos.");
+      }
+    });
+    await expect(
+      completarRegistroLinkCallable.run(
+        buildRequest(undefined, { token: "tok", identificador: "a@b.com", decision: "crear", datos: {} }),
+      ),
+    ).rejects.toMatchObject({ code: "resource-exhausted", message: "Demasiados intentos. Esperá unos minutos." });
+    expect(mocks.exigirRateLimitPorLink).not.toHaveBeenCalled();
+    expect(mocks.obtenerLink).not.toHaveBeenCalled();
+    expect(mocks.ejecutarCompletar).not.toHaveBeenCalled();
+  });
+
+  it("crear is rejected before touching the repository when the per-link budget is exhausted or the counter is down", async () => {
+    mocks.exigirRateLimitPorLink.mockRejectedValue(new HttpsError("unavailable", "No disponible."));
+    await expect(
+      completarRegistroLinkCallable.run(
+        buildRequest(undefined, { token: "tok", identificador: "a@b.com", decision: "crear", datos: {} }),
+      ),
+    ).rejects.toMatchObject({ code: "unavailable" });
+    expect(mocks.obtenerLink).not.toHaveBeenCalled();
+    expect(mocks.ejecutarCompletar).not.toHaveBeenCalled();
   });
 
   it("preferencia consumes only the preferencia route", async () => {
@@ -273,6 +308,20 @@ describe("registroLinkCallables public rate limiting", () => {
     await registrarPreferenciaPagoCallable.run(buildRequest(undefined, { token: "tok", metodo: "efectivo" }));
     expect(routesConsumed()).toEqual(["preferencia"]);
     expect(mocks.guardarPreferenciaPago).toHaveBeenCalledWith({ tourId: "t1", inscripcionId: "ins-1", metodo: "efectivo" });
+  });
+
+  it("preferencia rejects a cancelled registration or tour with a business error instead of internal", async () => {
+    mocks.obtenerLink.mockResolvedValue({ ...linkPendiente(), estado: "usado", inscripcionId: "ins-1" });
+    mocks.obtenerInscripcion.mockResolvedValueOnce({ id: "ins-1", vagoId: "v1", estado: "cancelado" });
+    await expect(
+      registrarPreferenciaPagoCallable.run(buildRequest(undefined, { token: "tok", metodo: "efectivo" })),
+    ).rejects.toMatchObject({ code: "invalid-argument" });
+
+    mocks.obtenerTour.mockResolvedValueOnce({ ...tourDisponible("t1"), cancelado: true });
+    await expect(
+      registrarPreferenciaPagoCallable.run(buildRequest(undefined, { token: "tok", metodo: "efectivo" })),
+    ).rejects.toMatchObject({ code: "failed-precondition" });
+    expect(mocks.guardarPreferenciaPago).not.toHaveBeenCalled();
   });
 
   it("does not consume rate limit when required input is missing", async () => {

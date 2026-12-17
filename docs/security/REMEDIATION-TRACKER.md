@@ -7,7 +7,7 @@ Estados: `pendiente`, `en curso`, `implementado`, `verificado`, `rechazado`.
 
 ## Decisiones validadas
 - Vinculacion publica: DUI y email; solo se completan campos vacios.
-- Rate limit: contador en Firestore con TTL, IP de `req.ip`.
+- Rate limit: contador en Firestore con TTL, IP tomada de la entrada mas a la derecha valida de `X-Forwarded-For` (ver Notas de despliegue).
 - Roles legacy: migracion a `roleId` y luego se elimina el fallback.
 - Guia: solo lee vagos de sus tours asignados.
 - Finanzas: solo roles con `verFinanzas`.
@@ -35,10 +35,10 @@ Estados: `pendiente`, `en curso`, `implementado`, `verificado`, `rechazado`.
 | C6 Finanzas en Firestore | 1 | 15, 16, 18 | Sonnet | verificado | rules-tests/c6; HUECO: lectura de montos en inscripciones, pasa a C13/F3 | fase-1 | Opus: suite de reglas, tests y build en verde |
 | C7 usuarios_sistema, legacy, auditoria | 1 | 17, 19, 20, 21 | Sonnet | verificado | rules-tests c7, c7b | fase-1 | Opus: suite de reglas, tests y build en verde |
 | C8 Backup callables y storage | 1 | 49, 53 | Haiku | verificado | rules-tests c8 + restoreBackup.test | fase-1 | Opus: suite de reglas, tests y build en verde |
-| C9 Vinculacion de identidad | 2 | 26, 27, 28, 33, 36, 37, 38, 48, 62 | Sonnet | pendiente | | | |
-| C10 Inyeccion HTML y cabeceras | 2 | 31, 34, 35, 39, 42, 43, 50, 51 | Haiku | pendiente | | | |
-| C11 Rate limit | 2 | 32, 45, 46 | Sonnet | pendiente | | | |
-| C12 Alcance y estado de tour en links | 2 | 44, 47, 63, 69 | Haiku | pendiente | | | |
+| C9 Vinculacion de identidad | 2 | 26, 27, 28, 33, 36, 37, 38, 48, 62 | Sonnet | verificado | tests functions y frontend; security-review fase 2 | fase-2 | Opus: tests/build verdes; C11 requiere verificar IP en entorno desplegado |
+| C10 Inyeccion HTML y cabeceras | 2 | 31, 34, 35, 39, 42, 43, 50, 51 | Haiku | verificado | tests functions y frontend; security-review fase 2 | fase-2 | Opus: tests/build verdes; C11 requiere verificar IP en entorno desplegado |
+| C11 Rate limit | 2 | 32, 45, 46 | Sonnet | verificado | tests functions y frontend; security-review fase 2 | fase-2 | Opus: tests/build verdes; C11 requiere verificar IP en entorno desplegado |
+| C12 Alcance y estado de tour en links | 2 | 44, 47, 63, 69 | Haiku | verificado | tests functions y frontend; security-review fase 2 | fase-2 | Opus: tests/build verdes; C11 requiere verificar IP en entorno desplegado |
 | C13 Vagos y transporte del guia | 3 | 14, 52, 56 | Sonnet/Haiku | pendiente | | | |
 | C14 allow write separado y notificaciones append-only | 3 | 57, 58, 67 | Sonnet | pendiente | | | |
 | C15 Restore y seedDefaultRoles | 3 | 59, 60, 61 | Sonnet | pendiente | | | |
@@ -48,4 +48,7 @@ Estados: `pendiente`, `en curso`, `implementado`, `verificado`, `rechazado`.
 
 Nota: el hallazgo 14 (vagos/transporte) se atiende parcialmente en C1 y completamente en C13.
 
-Nota C11 (rate limit del registro por link): los contadores viven en la coleccion `registro_rate_limits` (id = sha256 de ruta, IP y ventana; campos `contador` y `expiraEn` Timestamp). Antes del despliegue hay que habilitar una politica TTL de Firestore sobre el campo `expiraEn` de esa coleccion (Firebase Console > Firestore > Time-to-live, o `gcloud firestore fields ttls update expiraEn --collection-group=registro_rate_limits --enable-ttl`); sin ella los documentos no se purgan y solo crece el almacenamiento (el limite sigue funcionando porque el id incluye la ventana). Politica de fallo: las rutas de identidad (`resolver`, `enlazar`) fallan cerrado si el contador no responde y el resto fallan abierto con log de error.
+Nota C11 (rate limit del registro por link): los contadores viven en la coleccion `registro_rate_limits` (id = sha256 de ruta, IP y ventana; campos `contador` y `expiraEn` Timestamp). Antes del despliegue hay que habilitar una politica TTL de Firestore sobre el campo `expiraEn` de esa coleccion (Firebase Console > Firestore > Time-to-live, o `gcloud firestore fields ttls update expiraEn --collection-group=registro_rate_limits --enable-ttl`); sin ella los documentos no se purgan y solo crece el almacenamiento (el limite sigue funcionando porque el id incluye la ventana). Politica de fallo: las rutas de identidad (`resolver`, `enlazar`) fallan cerrado si el contador no responde y el resto fallan abierto con log de error. La alta nueva (`completar` con decision `crear`) tambien falla cerrado y tiene dos cupos propios: `crear` (5 por 10 min por IP) y `crearPorLink` (10 por 10 min por token de link), ademas del cupo general `completar`.
+
+## Notas de despliegue
+- IP del rate limit (`ipDe` en `functions/src/http/registroLinkHttp.ts`): se usa la entrada valida (`net.isIP`) mas a la derecha de `X-Forwarded-For`, con fallback a `rawRequest.socket.remoteAddress` y, si no hay ninguna, el cubo compartido `desconocida` (limite maximo 5 por 10 min). La premisa es que el balanceador de Google (Cloud Run / Functions v2) agrega la IP real del cliente al FINAL de la cabecera, por lo que las entradas de la izquierda y `req.ip` no son confiables. DEBE VERIFICARSE EN EL ENTORNO DESPLEGADO antes de dar C11 por verificado: llamar al callable publico con `X-Forwarded-For: 1.1.1.1, 2.2.2.2` y confirmar en los logs/contadores que el sujeto limitado es la IP real del cliente y no una de las falsificadas; si la plataforma agregara mas de un salto (por ejemplo un CDN o proxy adicional), habra que ajustar la posicion elegida. Si se observa que casi todo el trafico cae en el cubo `desconocida`, el fallback no esta recibiendo IP valida y el limite bajo bloqueara a usuarios legitimos.

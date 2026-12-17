@@ -2,7 +2,18 @@ import { createHash } from "node:crypto";
 import type { RateLimitRepository } from "./rateLimitRepository.js";
 import type { RegistroLogger } from "./registroLogger.js";
 
-export type RutaRegistro = "consultar" | "resolver" | "completar" | "enlazar" | "preferencia";
+export type RutaRegistro =
+  | "consultar"
+  | "resolver"
+  | "completar"
+  | "enlazar"
+  | "crear"
+  | "crearPorLink"
+  | "preferencia";
+
+/** Cubo compartido cuando no se pudo determinar la IP del cliente; el limite se acota para que no sea una via de abuso. */
+export const IP_DESCONOCIDA = "desconocida";
+export const MAXIMO_IP_DESCONOCIDA = 5;
 
 export interface PoliticaRateLimit {
   maximo: number;
@@ -18,6 +29,8 @@ export const POLITICAS_RATE_LIMIT: Readonly<Record<RutaRegistro, PoliticaRateLim
   preferencia: { maximo: 20, failClosed: false },
   resolver: { maximo: 8, failClosed: true },
   enlazar: { maximo: 8, failClosed: true },
+  crear: { maximo: 5, failClosed: true },
+  crearPorLink: { maximo: 10, failClosed: true },
 };
 
 export type MotivoRechazoRateLimit = "excedido" | "no_disponible";
@@ -30,11 +43,12 @@ export class RateLimitRechazoError extends Error {
 }
 
 export interface LimitadorRegistro {
-  consumir(ruta: RutaRegistro, ip: string, ahora?: Date): Promise<void>;
+  /** `sujeto` es la IP del cliente o, en `crearPorLink`, el identificador del link. */
+  consumir(ruta: RutaRegistro, sujeto: string, ahora?: Date): Promise<void>;
 }
 
-export function calcularClaveRateLimit(ruta: RutaRegistro, ip: string, indiceVentana: number): string {
-  return createHash("sha256").update(`${ruta}|${ip}|${indiceVentana}`).digest("hex");
+export function calcularClaveRateLimit(ruta: RutaRegistro, sujeto: string, indiceVentana: number): string {
+  return createHash("sha256").update(`${ruta}|${sujeto}|${indiceVentana}`).digest("hex");
 }
 
 function expiracionDeVentana(indiceVentana: number): Date {
@@ -48,20 +62,25 @@ export function crearLimitadorRegistro(deps: {
 }): LimitadorRegistro {
   const politicas = deps.politicas ?? POLITICAS_RATE_LIMIT;
 
-  async function contarIntento(ruta: RutaRegistro, ip: string, ahora: Date): Promise<number> {
+  async function contarIntento(ruta: RutaRegistro, sujeto: string, ahora: Date): Promise<number> {
     const indiceVentana = Math.floor(ahora.getTime() / VENTANA_RATE_LIMIT_MS);
     return deps.repo.incrementar({
-      claveHash: calcularClaveRateLimit(ruta, ip, indiceVentana),
+      claveHash: calcularClaveRateLimit(ruta, sujeto, indiceVentana),
       expiraEn: expiracionDeVentana(indiceVentana),
     });
   }
 
+  function maximoPara(ruta: RutaRegistro, sujeto: string): number {
+    const maximo = politicas[ruta].maximo;
+    return sujeto === IP_DESCONOCIDA ? Math.min(maximo, MAXIMO_IP_DESCONOCIDA) : maximo;
+  }
+
   return {
-    async consumir(ruta, ip, ahora = new Date()) {
+    async consumir(ruta, sujeto, ahora = new Date()) {
       const politica = politicas[ruta];
       try {
-        const intentos = await contarIntento(ruta, ip, ahora);
-        if (intentos > politica.maximo) {
+        const intentos = await contarIntento(ruta, sujeto, ahora);
+        if (intentos > maximoPara(ruta, sujeto)) {
           deps.logger.warn("registro.rate_limit.excedido", { ruta, intentos });
           throw new RateLimitRechazoError("excedido");
         }
