@@ -13,7 +13,6 @@ import { invalidateOperationalQueries } from "@/hooks/queries/invalidateEntityQu
 import { toursService } from "@/services/toursService";
 import { softDeleteWithUndo } from "@/services/softDeleteFeedback";
 import { notify } from "@/services/notify";
-import { transporteService } from "@/services/transporteService";
 import { uploadAdminFile } from "@/services/storageUploadService";
 import { comprasService } from "@/services/comprasService";
 import { tourFormSchema, type TourFormValues } from "@/utils/validaciones";
@@ -49,6 +48,7 @@ import {
 import type { ComprobanteAdjunto } from "@/types/comprobante.types";
 import { submitFailure, type SubmitResult } from "@/types/submitResult.types";
 import { useToursPageState } from "./hooks/useToursPageState";
+import { useTransporteUnits } from "./hooks/useTransporteUnits";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import { buildTourVagosReport } from "@/utils/tourReportBuilder";
 import { generateTourVagosPdf } from "@/utils/pdf.utils";
@@ -99,6 +99,7 @@ export function ToursPage() {
   const { profile } = useAuth();
   const { canViewFinancial, can, isReadOnly } = usePermissions();
   const isAdmin = can("manage", "tours") || can("create", "tours");
+  const canViewTransporte = can("view", "transporte");
   const toursReadOnly = isReadOnly("tours");
   const canVerFinanzasEnReportes = canViewFinancial;
   const [searchParams, setSearchParams] = useSearchParams();
@@ -158,7 +159,7 @@ export function ToursPage() {
   const [isTourModalOpen, setIsTourModalOpen] = useState<boolean>(false);
   const [isInscribirVagoModalOpen, setIsInscribirVagoModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
-  const [unidadesTransporte, setUnidadesTransporte] = useState<Transporte[]>([]);
+  const unidadesTransporte = useTransporteUnits(isAdmin && canViewTransporte);
   const [transporteDisponibles, setTransporteDisponibles] = useState<Transporte[]>([]);
   const [capacidadAdvertencia, setCapacidadAdvertencia] = useState<string | null>(null);
   const [pagoInscripcionTarget, setPagoInscripcionTarget] = useState<Inscripcion | null>(null);
@@ -176,13 +177,6 @@ export function ToursPage() {
   const fechaInicioWatch = useWatch({ control: form.control, name: "fechaInicio" });
   const transporteIdWatch = useWatch({ control: form.control, name: "transporteId" });
   const cupoMaxWatch = useWatch({ control: form.control, name: "cupoMaximo" }) ?? 0;
-
-  useEffect(() => {
-    if (!isAdmin) {
-      return;
-    }
-    void transporteService.list().then(setUnidadesTransporte);
-  }, [isAdmin]);
 
   useEffect(() => {
     if (!fechaInicioWatch || unidadesTransporte.length === 0) {

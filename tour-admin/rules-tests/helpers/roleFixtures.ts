@@ -92,6 +92,34 @@ const BACKUP_VIEWER_ROLE = buildCustomRole({
   permisos: { backup: VIEW },
 });
 
+const LEGACY_WRITING_GUIDE_ROLE = buildCustomRole({
+  id: "guiaConEscritura",
+  restringeToursAsignados: true,
+  permisos: {
+    tours: VIEW,
+    vagos: { view: true, create: true, update: true, delete: true },
+    transporte: { view: true, create: true, update: true, delete: true },
+  },
+});
+
+const GUIDE_WITH_TRANSPORT_ROLE = buildCustomRole({
+  id: "guiaConTransporte",
+  restringeToursAsignados: true,
+  permisos: { tours: VIEW, transporte: VIEW },
+});
+
+const GUIDE_WITH_FINANCE_ROLE = buildCustomRole({
+  id: "guiaConFinanzas",
+  restringeToursAsignados: true,
+  verFinanzas: true,
+  permisos: { tours: VIEW },
+});
+
+const ADMINISTRATION_VIEWER_ROLE = buildCustomRole({
+  id: "lectorAdministracion",
+  permisos: { tours: VIEW, administracion: VIEW },
+});
+
 const DISABLED_ROLE = buildCustomRole({
   id: "desactivado",
   activo: false,
@@ -112,5 +140,9 @@ export const SEEDED_ROLES: RoleRecord[] = [
   UPDATE_ONLY_ROLE,
   BACKUP_OPERATOR_ROLE,
   BACKUP_VIEWER_ROLE,
+  LEGACY_WRITING_GUIDE_ROLE,
+  GUIDE_WITH_TRANSPORT_ROLE,
+  GUIDE_WITH_FINANCE_ROLE,
+  ADMINISTRATION_VIEWER_ROLE,
   DISABLED_ROLE,
 ];

@@ -59,12 +59,16 @@ service firebase.storage {
 
     match /guias/{guiaId}/documentos/{fileName} {
       allow read: if hasPerm('guias', 'view');
-      allow write: if hasPerm('guias', 'update');
+      allow create: if hasPerm('guias', 'create');
+      allow update: if hasPerm('guias', 'update');
+      allow delete: if hasPerm('guias', 'delete');
     }
 
     match /configuracion/{fileName} {
       allow read: if hasPerm('configuracion', 'view');
-      allow write: if hasPerm('configuracion', 'update');
+      allow create: if hasPerm('configuracion', 'create');
+      allow update: if hasPerm('configuracion', 'update');
+      allow delete: if hasPerm('configuracion', 'delete');
     }
 
     // Backups are written by the Admin SDK only, which bypasses these rules.

@@ -15,22 +15,72 @@ import {
   limit,
   type QueryConstraint,
 } from "firebase/firestore";
+import { FirebaseError } from "firebase/app";
 import { LedgerError, validarCambioMontoAcordado } from "@/domain/ledgerInscripcion";
 import type { Inscripcion } from "@/types/inscripcion.types";
 import type { Vago } from "@/types/vago.types";
-import type { UserRole } from "@/types/usuario.types";
-import { stripInscripcionFinancials } from "@/auth/financialPrivacy";
 import { registerAuditLog } from "./auditoriaService";
 import { db } from "./firebase";
+import {
+  inscripcionesSanitizadasService,
+  SANITIZED_INSCRIPCIONES_MAX_PAGE_SIZE,
+} from "./inscripcionesSanitizadasService";
 import { ServiceError } from "./serviceErrors";
 import type { AuditContext } from "./softDeleteService";
 import { DEFAULT_PAGE_SIZE, type PaginatedResult, type PaginationParams } from "./pagination";
 
-function applyViewerPrivacy(inscripciones: Inscripcion[], viewerRole?: UserRole): Inscripcion[] {
-  if (!viewerRole || viewerRole === "admin") {
-    return inscripciones;
+/**
+ * Firestore rules only let roles with verFinanzas read inscripciones directly. Every other
+ * role must go through the listarInscripcionesTour callable, which strips the financial fields.
+ */
+export interface InscripcionesReadAccess {
+  canViewFinancials: boolean;
+}
+
+function isPermissionDenied(error: unknown): boolean {
+  return error instanceof FirebaseError && error.code === "permission-denied";
+}
+
+function isActiveInscripcion(inscripcion: Pick<Inscripcion, "estado">): boolean {
+  return inscripcion.estado !== "cancelado";
+}
+
+async function listAllSanitizedByTour(tourId: string): Promise<Inscripcion[]> {
+  const page = await inscripcionesSanitizadasService.listByTour(tourId);
+  if (page.hasMore) {
+    throw new ServiceError("La ocurrencia tiene demasiadas inscripciones para verificarla desde tu rol.");
   }
-  return inscripciones.map((item) => stripInscripcionFinancials(item, viewerRole));
+  return page.items;
+}
+
+async function assertCanEnrollWithoutFinancialAccess(
+  tourId: string,
+  vagoId: string,
+  cupoMaximo: number,
+): Promise<void> {
+  const existing = await listAllSanitizedByTour(tourId);
+  if (existing.filter(isActiveInscripcion).length >= cupoMaximo) {
+    throw new ServiceError("No hay cupos disponibles para esta ocurrencia.");
+  }
+  if (existing.some((item) => item.vagoId === vagoId)) {
+    throw new ServiceError("El vago ya está inscrito en esta ocurrencia.");
+  }
+}
+
+async function assertCanEnrollWithFinancialAccess(
+  tourId: string,
+  vagoId: string,
+  cupoMaximo: number,
+): Promise<void> {
+  const ref = collection(db, "tours", tourId, "inscripciones");
+  const activas = await inscripcionesService.countActivas(tourId);
+  if (activas >= cupoMaximo) {
+    throw new ServiceError("No hay cupos disponibles para esta ocurrencia.");
+  }
+  const duplicate = await getDocs(query(ref, where("vagoId", "==", vagoId), limit(1)));
+  if (!duplicate.empty) {
+    throw new ServiceError("El vago ya está inscrito en esta ocurrencia.");
+  }
 }
 
 async function registerMontoAcordadoAudit(
@@ -54,17 +104,27 @@ async function registerMontoAcordadoAudit(
 }
 
 export const inscripcionesService = {
+  /** Legacy tours without `inscritosActivos`; roles without verFinanzas count through the callable. */
   async countActivas(tourId: string): Promise<number> {
     const ref = collection(db, "tours", tourId, "inscripciones");
-    const snapshot = await getCountFromServer(query(ref, where("estado", "!=", "cancelado")));
-    return snapshot.data().count;
+    try {
+      const snapshot = await getCountFromServer(query(ref, where("estado", "!=", "cancelado")));
+      return snapshot.data().count;
+    } catch (error) {
+      if (!isPermissionDenied(error)) {
+        throw error;
+      }
+      return (await listAllSanitizedByTour(tourId)).filter(isActiveInscripcion).length;
+    }
   },
 
-  async listByTour(tourId: string, viewerRole?: UserRole): Promise<Inscripcion[]> {
+  async listByTour(tourId: string, access: InscripcionesReadAccess): Promise<Inscripcion[]> {
+    if (!access.canViewFinancials) {
+      return (await inscripcionesSanitizadasService.listByTour(tourId)).items;
+    }
     const ref = collection(db, "tours", tourId, "inscripciones");
     const snapshot = await getDocs(query(ref, orderBy("inscritoEn", "desc")));
-    const items = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Inscripcion);
-    return applyViewerPrivacy(items, viewerRole);
+    return snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Inscripcion);
   },
   async createForTour(
     tourId: string,
@@ -72,15 +132,13 @@ export const inscripcionesService = {
     montoTotal: number,
     userId: string,
     cupoMaximo: number,
+    access: InscripcionesReadAccess,
   ): Promise<string> {
     const ref = collection(db, "tours", tourId, "inscripciones");
-    const activas = await this.countActivas(tourId);
-    if (activas >= cupoMaximo) {
-      throw new ServiceError("No hay cupos disponibles para esta ocurrencia.");
-    }
-    const duplicate = await getDocs(query(ref, where("vagoId", "==", vago.id), limit(1)));
-    if (!duplicate.empty) {
-      throw new ServiceError("El vago ya está inscrito en esta ocurrencia.");
+    if (access.canViewFinancials) {
+      await assertCanEnrollWithFinancialAccess(tourId, vago.id, cupoMaximo);
+    } else {
+      await assertCanEnrollWithoutFinancialAccess(tourId, vago.id, cupoMaximo);
     }
     const created = await addDoc(ref, {
       vagoId: vago.id,
@@ -137,19 +195,23 @@ export const inscripcionesService = {
   },
   async listPageByTour(
     tourId: string,
-    options: PaginationParams & { viewerRole?: UserRole } = {},
+    options: PaginationParams & InscripcionesReadAccess,
   ): Promise<PaginatedResult<Inscripcion>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
+    if (!options.canViewFinancials) {
+      const page = await inscripcionesSanitizadasService.listByTour(
+        tourId,
+        Math.min(pageSize, SANITIZED_INSCRIPCIONES_MAX_PAGE_SIZE),
+      );
+      return { items: page.items };
+    }
     const ref = collection(db, "tours", tourId, "inscripciones");
     const constraints: QueryConstraint[] = [orderBy("inscritoEn", "desc"), queryLimit(pageSize)];
     if (options.cursor) {
       constraints.splice(1, 0, startAfter(options.cursor));
     }
     const snapshot = await getDocs(query(ref, ...constraints));
-    const items = applyViewerPrivacy(
-      snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Inscripcion),
-      options.viewerRole,
-    );
+    const items = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as Inscripcion);
     return {
       items,
       nextCursor: snapshot.docs.length === pageSize ? snapshot.docs[snapshot.docs.length - 1] : undefined,

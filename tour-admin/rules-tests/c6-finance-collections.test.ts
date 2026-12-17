@@ -65,6 +65,37 @@ describe.each(FINANCE_COLLECTIONS)("C6 - $collection require financial permissio
 describe("C6 - financial fields of inscripciones", () => {
   const getEnv = useSeededRulesEnvironment();
 
+  it.each(["guia1", "operador1", "editor1"])(
+    "C6 %s (no verFinanzas) cannot read inscripciones directly",
+    async (uid) => {
+      const db = ctx(getEnv(), uid).firestore();
+      await assertFails(db.collection("tours/tour1/inscripciones").get());
+      await assertFails(db.doc("tours/tour1/inscripciones/insc-tour1").get());
+    },
+  );
+
+  it("C6 guia1 can still read the assigned tour document and its notificaciones", async () => {
+    const db = ctx(getEnv(), "guia1").firestore();
+    await assertSucceeds(db.doc("tours/tour1").get());
+    await assertSucceeds(db.doc("notificaciones/notif-tour1").get());
+  });
+
+  it.each(["contador1", "admin1"])("C6 %s (verFinanzas) can read inscripciones directly", async (uid) => {
+    const db = ctx(getEnv(), uid).firestore();
+    await assertSucceeds(db.collection("tours/tour1/inscripciones").get());
+    await assertSucceeds(db.doc("tours/tour1/inscripciones/insc-tour1").get());
+  });
+
+  it("C6 editor1 (no verFinanzas) can still cancel an inscripcion without reading it", async () => {
+    const db = ctx(getEnv(), "editor1").firestore();
+    await assertSucceeds(db.doc("tours/tour1/inscripciones/insc-tour1").update({ estado: "cancelado" }));
+  });
+
+  it("C6 editor1 (no verFinanzas) cannot alter financial fields of an inscripcion", async () => {
+    const db = ctx(getEnv(), "editor1").firestore();
+    await assertFails(db.doc("tours/tour1/inscripciones/insc-tour1").update({ montoTotal: 1 }));
+  });
+
   it("C6 guia1 cannot read inscripciones with montoTotal/montoPagado of unassigned tour2", async () => {
     const db = ctx(getEnv(), "guia1").firestore();
     await assertFails(db.doc("tours/tour2/inscripciones/insc-tour2").get());

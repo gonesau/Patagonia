@@ -13,6 +13,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Table } from "@/components/ui/Table";
 import { TableActions } from "@/components/ui/TableActions";
 import { useAuth } from "@/hooks/useAuth";
+import { usePermissions } from "@/hooks/usePermissions";
 import { nivelesExperienciaService } from "@/services/nivelesExperienciaService";
 import { relacionesEmergenciaService } from "@/services/relacionesEmergenciaService";
 import { vagosService } from "@/services/vagosService";
@@ -75,6 +76,7 @@ function normalizeTerm(value: string): string {
 
 export function VagosPage() {
   const { profile } = useAuth();
+  const { can, canViewFinancial, restrictsAssignedTours } = usePermissions();
   const [vagos, setVagos] = useState<Vago[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -92,6 +94,7 @@ export function VagosPage() {
   const [historialVago, setHistorialVago] = useState<Vago | null>(null);
   const [historialRows, setHistorialRows] = useState<Array<[string, string, string, string, string, string]>>([]);
   const [isHistorialLoading, setIsHistorialLoading] = useState(false);
+  const [historialNotAvailable, setHistorialNotAvailable] = useState(false);
   const [filtroNivelId, setFiltroNivelId] = useState<string>("");
   const debounceTimerRef = useRef<number | null>(null);
   const loadRequestIdRef = useRef(0);
@@ -120,12 +123,21 @@ export function VagosPage() {
       }
       setErrorMessage(null);
       const hasSearch = Boolean(normalizeTerm(term));
-      const result = await vagosService.listPage({
-        searchTerm: term,
-        pageSize: VAGOS_PAGE_SIZE,
-        cursor: nextCursor,
-        nivelExperienciaId: !hasSearch && nivelActivo ? nivelActivo : undefined,
-      });
+      // A restricted role never falls back to the unrestricted listing (the rules would deny it);
+      // without a guiaId the service returns an empty page.
+      const result = restrictsAssignedTours
+        ? await vagosService.listPageAssignedToGuia(profile?.guiaId ?? "", {
+            searchTerm: term,
+            pageSize: VAGOS_PAGE_SIZE,
+            cursor: nextCursor,
+          })
+        : await vagosService.listPage({
+            searchTerm: term,
+            pageSize: VAGOS_PAGE_SIZE,
+            cursor: nextCursor,
+            nivelExperienciaId: !hasSearch && nivelActivo ? nivelActivo : undefined,
+          });
+
       if (requestId !== loadRequestIdRef.current) {
         return;
       }
@@ -174,8 +186,14 @@ export function VagosPage() {
   const openHistorial = async (vago: Vago) => {
     setHistorialVago(vago);
     setHistorialRows([]);
-    setIsHistorialLoading(true);
     setErrorMessage(null);
+    // The cross-tour query is only allowed for unrestricted roles with finance access.
+    const isHistorialAvailable = canViewFinancial && !restrictsAssignedTours;
+    setHistorialNotAvailable(!isHistorialAvailable);
+    if (!isHistorialAvailable) {
+      return;
+    }
+    setIsHistorialLoading(true);
     try {
       const rows = await inscripcionesVagoService.listByVagoId(vago.id);
       const table = await Promise.all(
@@ -202,12 +220,20 @@ export function VagosPage() {
   };
 
   const openCreateModal = () => {
+    if (!can("create", "vagos") || restrictsAssignedTours) {
+      setErrorMessage("No tienes permisos para crear vagos.");
+      return;
+    }
     setSelectedVago(null);
     form.reset(defaultValues);
     setIsFormModalOpen(true);
   };
 
   const openEditModal = (vago: Vago) => {
+    if (!can("update", "vagos") || restrictsAssignedTours) {
+      setErrorMessage("No tienes permisos para editar vagos.");
+      return;
+    }
     setSelectedVago(vago);
     form.reset({
       nombre: vago.nombre,
@@ -344,7 +370,9 @@ export function VagosPage() {
               />
             </div>
           </div>
-          <Button onClick={openCreateModal}>Agregar vago</Button>
+          {can("create", "vagos") && !restrictsAssignedTours ? (
+            <Button onClick={openCreateModal}>Agregar vago</Button>
+          ) : null}
         </div>
         {errorMessage && !isFormModalOpen ? <AlertMessage type="error" message={errorMessage} className="mb-3" /> : null}
         {isLoading ? (
@@ -374,8 +402,8 @@ export function VagosPage() {
                     </Button>
                     <TableActions
                       deleteLabel="Desactivar"
-                      onDelete={() => setVagoToDelete(vago)}
-                      onEdit={() => openEditModal(vago)}
+                      onDelete={can("delete", "vagos") && !restrictsAssignedTours ? () => setVagoToDelete(vago) : undefined}
+                      onEdit={can("update", "vagos") && !restrictsAssignedTours ? () => openEditModal(vago) : undefined}
                       onView={() => setVagoDetail(vago)}
                     />
                   </div>,
@@ -408,7 +436,11 @@ export function VagosPage() {
         vago={historialVago}
         rows={historialRows}
         isLoading={isHistorialLoading}
-        onClose={() => setHistorialVago(null)}
+        isNotAvailable={historialNotAvailable}
+        onClose={() => {
+          setHistorialVago(null);
+          setHistorialNotAvailable(false);
+        }}
       />
       <ConfirmDialog
         confirmLabel="Desactivar"

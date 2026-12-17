@@ -51,17 +51,6 @@ service cloud.firestore {
       return isActiveUser() && roleDoc().data.restringeToursAsignados != true;
     }
 
-    // Kept only until C13 removes the implicit transporte access of guides and operators.
-    function isOperador() {
-      return unrestrictedRole()
-        && hasPerm('tours', 'view')
-        && !hasPerm('administracion', 'view');
-    }
-
-    function isAdmin() {
-      return hasPerm('administracion', 'view');
-    }
-
     function userGuiaId() {
       return userDoc().data.get('guiaId', null);
     }
@@ -101,6 +90,51 @@ service cloud.firestore {
 
     function touchesInscripcionFinancials() {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(inscripcionFinancialFields());
+    }
+
+    // Rules cannot hide fields, so inscripciones (which carry the financial fields) are only
+    // readable by roles with verFinanzas. Everyone else reads them through the
+    // listarInscripcionesTour callable, which strips the financial fields.
+    function canReadInscripcionesDirectly(tourId) {
+      return canReadTourId(tourId) && hasFinanceAccess();
+    }
+
+    // Cross-tour queries (collectionGroup) cannot be scoped to a tour, so they are limited to
+    // unrestricted roles with finance access. Rules are OR-ed: this predicate must never be
+    // broader than canReadInscripcionesDirectly for any single tour.
+    function canReadInscripcionesAcrossTours() {
+      return hasPerm('tours', 'view') && hasFinanceAccess() && unrestrictedRole();
+    }
+
+    // A "permanent delete" is a soft-delete update that stamps these markers; it must
+    // require the delete permission, not just update.
+    function permanentDeleteMarkers() {
+      return ['eliminadoDefinitivamente', 'eliminadoEn', 'eliminadoPor'];
+    }
+
+    function touchesPermanentDeleteMarkers() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(permanentDeleteMarkers());
+    }
+
+    function canUpdateRecord(resourceName) {
+      return hasPerm(resourceName, 'update')
+        && (!touchesPermanentDeleteMarkers() || hasPerm(resourceName, 'delete'));
+    }
+
+    // vagos.guiaIdsConAcceso is derived by Cloud Functions from the active inscripciones;
+    // clients must never write it.
+    function createsVagoWithGuideAccess() {
+      return 'guiaIdsConAcceso' in request.resource.data;
+    }
+
+    function changesVagoGuideAccess() {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(['guiaIdsConAcceso']);
+    }
+
+    // A restricted role only reads vagos enrolled in its assigned tours. Queries must use
+    // where('guiaIdsConAcceso', 'array-contains', guiaId) to satisfy this rule.
+    function canReadVagoAsGuia() {
+      return isGuia() && userGuiaId() != null && userGuiaId() in resource.data.guiaIdsConAcceso;
     }
 
     // usuarios_sistema: fields editable with usuarios.update alone.
@@ -144,26 +178,23 @@ service cloud.firestore {
         && (!touchesAdminAccount() || isCallerAdminRole());
     }
 
-    function notificationTourId() {
-      return request.method == 'create' ? request.resource.data.get('tourId', null) : resource.data.get('tourId', null);
-    }
-
     match /roles/{roleId} {
       allow read: if isActiveUser();
       allow write: if false;
     }
 
+    // Restricted roles (guides) never write vagos, whatever their role document says.
     match /vagos/{vagoId} {
-      allow read: if hasPerm('vagos', 'view');
-      allow create: if hasPerm('vagos', 'create');
-      allow update: if hasPerm('vagos', 'update');
-      allow delete: if hasPerm('vagos', 'delete');
+      allow read: if hasPerm('vagos', 'view') && (unrestrictedRole() || canReadVagoAsGuia());
+      allow create: if hasPerm('vagos', 'create') && unrestrictedRole() && !createsVagoWithGuideAccess();
+      allow update: if canUpdateRecord('vagos') && unrestrictedRole() && !changesVagoGuideAccess();
+      allow delete: if hasPerm('vagos', 'delete') && unrestrictedRole();
     }
 
     match /tour_plantillas/{plantillaId} {
       allow read: if hasPerm('plantillas', 'view');
       allow create: if hasPerm('plantillas', 'create');
-      allow update: if hasPerm('plantillas', 'update');
+      allow update: if canUpdateRecord('plantillas');
       allow delete: if hasPerm('plantillas', 'delete');
     }
 
@@ -171,16 +202,13 @@ service cloud.firestore {
       allow read: if canReadTour(resource.data);
       allow create: if hasPerm('tours', 'create') && canAccessTourData(request.resource.data);
       // Both versions are checked so a restricted role cannot reassign a tour away from itself.
-      allow update: if hasPerm('tours', 'update')
+      allow update: if canUpdateRecord('tours')
         && canAccessTourData(resource.data)
         && canAccessTourData(request.resource.data);
       allow delete: if hasPerm('tours', 'delete') && canAccessTourData(resource.data);
 
-      // Firestore rules cannot hide fields: montoTotal, montoPagado, montoCobrado,
-      // montoDevuelto and estadoPago are readable by anyone who can read the tour.
-      // Hiding them needs a separate financial document (see rules-tests C6 notes).
       match /inscripciones/{inscripcionId} {
-        allow read: if canReadTourId(tourId);
+        allow read: if canReadInscripcionesDirectly(tourId);
         allow create: if (hasPerm('tours', 'create') || hasPerm('tours', 'update')) && canAccessTourId(tourId);
         allow update: if hasPerm('tours', 'update')
           && canAccessTourId(tourId)
@@ -196,21 +224,31 @@ service cloud.firestore {
       }
     }
 
+    // Read-only: enables collectionGroup('inscripciones') queries (vago history). Writes are
+    // still governed exclusively by tours/{tourId}/inscripciones.
+    match /{path=**}/inscripciones/{inscripcionId} {
+      allow read: if canReadInscripcionesAcrossTours();
+    }
+
     match /guias/{guiaId} {
       allow read: if isActiveUser();
       allow create: if hasPerm('guias', 'create');
-      allow update: if hasPerm('guias', 'update');
+      allow update: if canUpdateRecord('guias');
       allow delete: if hasPerm('guias', 'delete');
+
       match /documentos/{docId} {
         allow read: if hasPerm('guias', 'view') || (isGuia() && userGuiaId() == guiaId);
-        allow write: if hasPerm('guias', 'update');
+        allow create: if hasPerm('guias', 'create');
+        allow update: if hasPerm('guias', 'update');
+        allow delete: if hasPerm('guias', 'delete');
       }
     }
 
+    // Only an explicit transporte.view grants reads; there is no implicit role-based access.
     match /transporte/{transporteId} {
-      allow read: if hasPerm('transporte', 'view') || isGuia() || isOperador() || isAdmin();
+      allow read: if hasPerm('transporte', 'view');
       allow create: if hasPerm('transporte', 'create');
-      allow update: if hasPerm('transporte', 'update');
+      allow update: if canUpdateRecord('transporte');
       allow delete: if hasPerm('transporte', 'delete');
     }
 
@@ -244,57 +282,80 @@ service cloud.firestore {
 
     match /categoriasCompra/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /tiposVehiculo/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /relacionesEmergencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /metodosPago/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /estadosGuia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /nivelesExperiencia/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /terrenos/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if canUpdateRecord('administracion');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /cuentasBancarias/{itemId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if hasPerm('administracion', 'update');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
     match /configuracion_pagos/{docId} {
       allow read: if isActiveUser();
-      allow write: if hasPerm('administracion', 'update');
+      allow create: if hasPerm('administracion', 'create');
+      allow update: if hasPerm('administracion', 'update');
+      allow delete: if hasPerm('administracion', 'delete');
     }
 
+    // Append-only log: written by the client only to create entries; the Admin SDK
+    // (functions) also writes them. Clients can never edit or remove an entry.
     match /notificaciones/{notifId} {
       allow read: if hasPerm('tours', 'view') && canAccessTourId(resource.data.get('tourId', null));
-      allow write: if hasPerm('tours', 'update') && canAccessTourId(notificationTourId());
+      allow create: if hasPerm('tours', 'update') && canAccessTourId(request.resource.data.get('tourId', null));
+      allow update, delete: if false;
     }
 
     match /configuracion/{docId} {
       allow read: if hasPerm('configuracion', 'view');
-      allow write: if hasPerm('configuracion', 'update');
+      allow create: if hasPerm('configuracion', 'create');
+      allow update: if hasPerm('configuracion', 'update');
+      allow delete: if hasPerm('configuracion', 'delete');
     }
 
     match /registro_links/{linkId} {

@@ -51,7 +51,6 @@ export const PERMISSION_ACTIONS: PermissionAction[] = ["view", "create", "update
 
 const none: ResourcePermissions = {};
 const viewOnly: ResourcePermissions = { view: true };
-const viewManage: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 const full: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 
 function buildMap(
@@ -81,15 +80,14 @@ export const DEFAULT_ROLE_RECORDS: RoleRecord[] = [
   {
     id: "guia",
     nombre: "Guía",
-    descripcion: "Opera tours asignados, vagos y transporte sin finanzas globales.",
+    descripcion: "Consulta los tours asignados y los viajeros inscritos en ellos, sin finanzas globales.",
     esSistema: true,
     restringeToursAsignados: true,
     verFinanzas: false,
     activo: true,
     permisos: buildMap({
       dashboard: viewOnly,
-      vagos: viewManage,
-      transporte: viewManage,
+      vagos: viewOnly,
       tours: viewOnly,
       calendario: viewOnly,
     }),

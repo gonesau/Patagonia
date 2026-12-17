@@ -3,7 +3,6 @@ import { PERMISSION_RESOURCES } from "./types";
 
 const none: ResourcePermissions = {};
 const viewOnly: ResourcePermissions = { view: true };
-const viewManage: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 const full: ResourcePermissions = { view: true, create: true, update: true, delete: true };
 
 function buildMap(
@@ -25,8 +24,7 @@ const adminPermisos = buildMap(
 
 const guiaPermisos = buildMap({
   dashboard: viewOnly,
-  vagos: viewManage,
-  transporte: viewManage,
+  vagos: viewOnly,
   tours: viewOnly,
   calendario: viewOnly,
 });
@@ -67,7 +65,7 @@ export const DEFAULT_ROLES: readonly Role[] = [
   systemRole(
     "guia",
     "Guía",
-    "Opera tours asignados, vagos y transporte sin finanzas globales.",
+    "Consulta los tours asignados y los viajeros inscritos en ellos, sin finanzas globales.",
     guiaPermisos,
     { restringeToursAsignados: true, verFinanzas: false },
   ),

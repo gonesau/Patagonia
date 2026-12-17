@@ -35,7 +35,7 @@ async function loadCalendarEvents(
   options: { restrictToAssignedGuia: boolean },
 ): Promise<CalendarTourEvent[]> {
   const tours = await toursService.listBetween(range.start, range.end, {
-    guiaId: options.restrictToAssignedGuia ? profile?.guiaId : undefined,
+    guiaId: options.restrictToAssignedGuia ? (profile?.guiaId ?? "") : undefined,
     viewerRole: profile?.rol,
   });
   return Promise.all(

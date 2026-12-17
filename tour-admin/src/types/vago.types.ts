@@ -22,6 +22,8 @@ export interface Vago extends SoftDeleteFields {
   creadoEn: Date;
   creadoPor: string;
   searchPrefixes?: string[];
+  /** Derived by Cloud Functions from active inscripciones; clients can read it but never write it. */
+  guiaIdsConAcceso?: string[];
   duiNormalizado?: string;
   emailNormalizado?: string;
   telefonoNormalizado?: string;

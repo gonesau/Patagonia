@@ -1,5 +1,7 @@
 type DocData = Record<string, unknown>;
-type WhereOperator = "==" | "!=" | "in";
+type WhereOperator = "==" | "!=" | "in" | "<=" | "array-contains";
+
+const COLLECTION_GROUP_PREFIX = "**/";
 
 interface Filter {
   field: string;
@@ -21,13 +23,43 @@ function idOf(path: string): string {
   return path.slice(path.lastIndexOf("/") + 1);
 }
 
+function readField(data: DocData, fieldPath: string): unknown {
+  let current: unknown = data;
+  for (const segment of fieldPath.split(".")) {
+    if (typeof current !== "object" || current === null) {
+      return undefined;
+    }
+    current = (current as DocData)[segment];
+  }
+  return current;
+}
+
+function comparableValue(value: unknown): unknown {
+  return value instanceof Date ? value.getTime() : value;
+}
+
+function isLessOrEqual(actual: unknown, limit: unknown): boolean {
+  const left = comparableValue(actual);
+  const right = comparableValue(limit);
+  if (typeof left === "number" && typeof right === "number") {
+    return left <= right;
+  }
+  return typeof left === "string" && typeof right === "string" && left <= right;
+}
+
 function matchesFilter(doc: StoredDoc, filter: Filter): boolean {
-  const actual = filter.field === "__name__" ? doc.id : doc.data[filter.field];
+  const actual = filter.field === "__name__" ? doc.id : readField(doc.data, filter.field);
+  if (filter.operator === "<=") {
+    return isLessOrEqual(actual, filter.value);
+  }
   if (filter.operator === "==") {
     return actual === filter.value;
   }
   if (filter.operator === "!=") {
     return actual !== filter.value;
+  }
+  if (filter.operator === "array-contains") {
+    return Array.isArray(actual) && actual.includes(filter.value);
   }
   return Array.isArray(filter.value) && filter.value.includes(actual);
 }
@@ -43,6 +75,7 @@ function createSnapshot(doc: StoredDoc | undefined, id: string) {
 export class FakeAdminDb {
   private readonly store = new Map<string, DocData>();
   private autoId = 0;
+  private transactionQueue: Promise<unknown> = Promise.resolve();
 
   reset(seed: Record<string, DocData> = {}): void {
     this.store.clear();
@@ -55,6 +88,10 @@ export class FakeAdminDb {
   }
 
   listPaths(collectionPath: string): string[] {
+    if (collectionPath.startsWith(COLLECTION_GROUP_PREFIX)) {
+      const collectionId = collectionPath.slice(COLLECTION_GROUP_PREFIX.length);
+      return [...this.store.keys()].filter((path) => idOf(parentPathOf(path)) === collectionId);
+    }
     return [...this.store.keys()].filter((path) => parentPathOf(path) === collectionPath);
   }
 
@@ -62,15 +99,24 @@ export class FakeAdminDb {
     return new FakeQuery(this, path, [], undefined, undefined);
   }
 
+  collectionGroup(collectionId: string) {
+    return new FakeQuery(this, `${COLLECTION_GROUP_PREFIX}${collectionId}`, [], undefined, undefined);
+  }
+
   doc(path: string) {
     return new FakeDocRef(this, path);
   }
 
-  async runTransaction<T>(work: (tx: FakeTransaction) => Promise<T>): Promise<T> {
-    const tx = new FakeTransaction();
-    const result = await work(tx);
-    await tx.commit();
-    return result;
+  /** Serializa las transacciones: equivale al resultado de los reintentos por contencion de Firestore. */
+  runTransaction<T>(work: (tx: FakeTransaction) => Promise<T>): Promise<T> {
+    const execution = this.transactionQueue.then(async () => {
+      const tx = new FakeTransaction();
+      const result = await work(tx);
+      await tx.commit();
+      return result;
+    });
+    this.transactionQueue = execution.catch(() => undefined);
+    return execution;
   }
 
   async listCollections(): Promise<Array<{ id: string }>> {
@@ -207,8 +253,9 @@ export class FakeQuery {
     return new FakeQuery(this.db, this.path, this.filters, count, this.startAfterId);
   }
 
-  startAfter(id: string): FakeQuery {
-    return new FakeQuery(this.db, this.path, this.filters, this.maxResults, id);
+  startAfter(cursor: string | { id: string }): FakeQuery {
+    const cursorId = typeof cursor === "string" ? cursor : cursor.id;
+    return new FakeQuery(this.db, this.path, this.filters, this.maxResults, cursorId);
   }
 
   async get() {

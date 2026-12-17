@@ -226,6 +226,18 @@ describe("seedDefaultRolesHandler", () => {
     expect(fakeAdminDb.read("roles/operador")).toMatchObject({ esSistema: true });
   });
 
+  it("never overwrites a customized default role, even when the code defaults differ", async () => {
+    const customizedGuide = { activo: true, esSistema: true, permisos: { vagos: { view: true, create: true } } };
+    fakeAdminDb.write("roles/guia", customizedGuide);
+    const writeSpy = vi.spyOn(fakeAdminDb, "write");
+
+    await seedDefaultRolesHandler(buildRequest("admin", {}));
+
+    expect(fakeAdminDb.read("roles/guia")).toBe(customizedGuide);
+    expect(writeSpy.mock.calls.map(([path]) => path)).not.toContain("roles/guia");
+    writeSpy.mockRestore();
+  });
+
   it("does nothing when all default roles already exist", async () => {
     await seedDefaultRolesHandler(buildRequest("admin", {}));
     await expect(seedDefaultRolesHandler(buildRequest("admin", {}))).resolves.toEqual({ created: 0, updated: 0 });

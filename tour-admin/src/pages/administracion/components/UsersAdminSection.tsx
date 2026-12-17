@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/Button";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Select, type SelectOption } from "@/components/ui/Select";
 import { Table, type TableRow } from "@/components/ui/Table";
+import { AlertMessage } from "@/components/ui/AlertMessage";
 import type { Guia } from "@/types/guia.types";
 import type { UserRole, UsuarioSistema } from "@/types/usuario.types";
 
@@ -224,6 +225,13 @@ export function UsersAdminSection({
       </div>
       <div className="min-w-0 lg:col-span-2">
         <Card>
+          <div className="mb-3">
+            <AlertMessage
+              type="info"
+              message="Nota: Los guías ven inscripciones y montos financieros según el permiso 'Visualizar finanzas' de su rol."
+              className="text-sm"
+            />
+          </div>
           <Table headers={["Nombre", "Correo", "Rol", "Estado", "Invitación", "Acciones"]} rows={rows} />
         </Card>
       </div>

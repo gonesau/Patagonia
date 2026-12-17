@@ -289,7 +289,7 @@ export async function getDashboardMetrics(
   const { start: periodStart, end: periodEnd, months: periodMonths } = periodToDateRange(period);
 
   const roleDefinition = auth?.rol ? getDefaultRoleById(auth.rol) : null;
-  const guiaFilter = roleDefinition?.restringeToursAsignados ? auth?.guiaId : undefined;
+  const guiaFilter = roleDefinition?.restringeToursAsignados ? (auth?.guiaId ?? "") : undefined;
   const isAdmin = Boolean(roleDefinition?.verFinanzas && !roleDefinition.restringeToursAsignados);
   const listOptions = { guiaId: guiaFilter, viewerRole: auth?.rol };
   const yearEndExclusive = new Date(now.getFullYear() + 1, 0, 1);
@@ -383,7 +383,9 @@ export async function getDashboardMetrics(
   // Es información financiera, por lo que se reserva a administradores.
   const estadosPagoMap: Record<string, number> = { pendiente: 0, parcial: 0, completo: 0 };
   if (isAdmin && tourIdsInPeriod.length > 0) {
-    const inscripcionesLists = await Promise.all(tourIdsInPeriod.slice(0, 30).map((id) => inscripcionesService.listByTour(id)));
+    const inscripcionesLists = await Promise.all(
+      tourIdsInPeriod.slice(0, 30).map((id) => inscripcionesService.listByTour(id, { canViewFinancials: true })),
+    );
     for (const list of inscripcionesLists) {
       for (const ins of list) {
         if (ins.estadoPago) estadosPagoMap[ins.estadoPago] = (estadosPagoMap[ins.estadoPago] ?? 0) + 1;

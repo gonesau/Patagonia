@@ -25,6 +25,14 @@
       ]
     },
     {
+      "collectionGroup": "tours",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "driveCarpeta.estado", "order": "ASCENDING" },
+        { "fieldPath": "driveCarpeta.revocarDesde", "order": "ASCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "vagos",
       "queryScope": "COLLECTION",
       "fields": [
@@ -37,6 +45,15 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "nivelExperienciaId", "order": "ASCENDING" },
+        { "fieldPath": "creadoEn", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "vagos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "guiaIdsConAcceso", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "activo", "order": "ASCENDING" },
         { "fieldPath": "creadoEn", "order": "DESCENDING" }
       ]
     },
@@ -81,5 +98,16 @@
       ]
     }
   ],
-  "fieldOverrides": []
+  "fieldOverrides": [
+    {
+      "collectionGroup": "inscripciones",
+      "fieldPath": "vagoId",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "DESCENDING", "queryScope": "COLLECTION" },
+        { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    }
+  ]
 }

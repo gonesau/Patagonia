@@ -122,7 +122,7 @@ export const toursService = {
     end: Date,
     options: { guiaId?: string; viewerRole?: UserRole } = {},
   ): Promise<TourOcurrencia[]> {
-    if (options.guiaId) {
+    if (options.guiaId !== undefined) {
       const page = await this.listPage({ guiaId: options.guiaId, pageSize: 300, viewerRole: options.viewerRole });
       return page.items.filter((tour) => {
         const inicio = new Date(tour.fechaInicio);
@@ -146,7 +146,7 @@ export const toursService = {
   },
 
   async list(guiaId?: string, viewerRole?: UserRole): Promise<TourOcurrencia[]> {
-    if (guiaId) {
+    if (guiaId !== undefined) {
       const page = await this.listPage({ guiaId, pageSize: 500, viewerRole });
       return page.items;
     }
@@ -186,7 +186,10 @@ export const toursService = {
   ): Promise<PaginatedResult<TourOcurrencia>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     const { viewerRole } = options;
-    if (options.guiaId) {
+    if (options.guiaId !== undefined) {
+      if (!options.guiaId.trim()) {
+        return { items: [] };
+      }
       const [byPrimary, byList] = await Promise.all([
         getDocs(query(toursCollection, where("guiaId", "==", options.guiaId), limit(300))),
         getDocs(query(toursCollection, where("guiaIds", "array-contains", options.guiaId), limit(300))),

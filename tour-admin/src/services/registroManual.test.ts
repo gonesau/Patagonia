@@ -111,6 +111,7 @@ describe("servicios manuales", () => {
       0,
       "admin",
       10,
+      { canViewFinancials: true },
     );
     expect(id).toBe("ins-1");
     expect(firestore.addDoc).toHaveBeenCalledWith(

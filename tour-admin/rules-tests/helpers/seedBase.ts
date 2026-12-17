@@ -30,12 +30,17 @@ const SEED_USERS: SeedUser[] = [
   { uid: "updater1", rol: "soloActualizar" },
   { uid: "backup1", rol: "respaldos" },
   { uid: "backupViewer1", rol: "lectorRespaldos" },
+  { uid: "guiaLegado1", rol: "guiaConEscritura", guiaId: "g1" },
+  { uid: "guiaTransporte1", rol: "guiaConTransporte", guiaId: "g1" },
+  { uid: "lectorAdmin1", rol: "lectorAdministracion" },
+  { uid: "guiaFinanzas1", rol: "guiaConFinanzas", guiaId: "g1" },
 ];
 
 export const SEED_STORAGE_PATHS = {
   receipt: "comprobantes/tour2/recibo.pdf",
   guideDocument: "guias/g1/documentos/identificacion.pdf",
   backup: "backups/b1/respaldo.json",
+  configFile: "configuracion/logo.png",
 } as const;
 
 function buildRoleDocuments(): SeedDocument[] {
@@ -94,11 +99,23 @@ function buildGuideDocuments(guiaId: string): SeedDocument[] {
 
 function buildCatalogDocuments(): SeedDocument[] {
   return [
-    { path: "vagos/vago1", data: { nombre: "Vago Uno", email: "vago1@test.com" } },
+    {
+      path: "vagos/vago1",
+      data: { nombre: "Vago Uno", email: "vago1@test.com", activo: true, guiaIdsConAcceso: ["g1"] },
+    },
+    {
+      path: "vagos/vago2",
+      data: { nombre: "Vago Dos", email: "vago2@test.com", activo: true, guiaIdsConAcceso: ["g2"] },
+    },
+    { path: "vagos/vago3", data: { nombre: "Vago Tres", email: "vago3@test.com", activo: true } },
     { path: "transporte/transp1", data: { nombre: "Van 1", capacidad: 12 } },
     { path: "categoriasCompra/cat1", data: { nombre: "Alimentos" } },
     { path: "tiposVehiculo/tv1", data: { nombre: "Van" } },
+    { path: "relacionesEmergencia/rel1", data: { nombre: "Madre" } },
     { path: "metodosPago/mp1", data: { nombre: "Efectivo" } },
+    { path: "estadosGuia/eg1", data: { nombre: "Disponible" } },
+    { path: "nivelesExperiencia/ne1", data: { nombre: "Principiante" } },
+    { path: "cuentasBancarias/cb1", data: { banco: "Banco Uno", activo: true } },
     { path: "terrenos/ter1", data: { nombre: "Bosque", factor: 1.2 } },
     { path: "configuracion/general", data: { empresa: "Patagonia" } },
     { path: "configuracion_pagos/general", data: { instrucciones: "Transferir" } },

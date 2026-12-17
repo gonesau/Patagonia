@@ -1,5 +1,6 @@
 import { logger } from "firebase-functions";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { resolveShareableFolderUrl } from "../drive/resolveShareableFolderUrl";
 import { assertActiveUserWithPermission } from "../shared/authorization";
 import {
   readOptionalInscripcionIds,
@@ -16,6 +17,14 @@ import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
 const MAX_CUSTOM_MESSAGE_LENGTH = 2000;
 const DEFAULT_MESSAGE = "Gracias por participar.";
 
+function buildDriveLinkHtml(folderUrl: string): string {
+  try {
+    return new URL(folderUrl).protocol === "https:" ? `<p>Fotos: ${sanitizeHtmlText(folderUrl)}</p>` : "";
+  } catch {
+    return "";
+  }
+}
+
 export const enviarLinkFotos = onCall(async (request) => {
   const payload = readPayload(request.data);
   const tourId = readRequiredTourId(payload);
@@ -25,9 +34,10 @@ export const enviarLinkFotos = onCall(async (request) => {
 
   const tourSnapshot = await adminDb.collection("tours").doc(tourId).get();
   const tour = tourSnapshot.data();
-  if (!tour || !tour.driveFolderUrl) {
+  if (!tour) {
     throw new HttpsError("failed-precondition", "La ocurrencia no tiene carpeta de Drive registrada.");
   }
+  const driveFolderUrl = resolveShareableFolderUrl(tour);
   let query = adminDb
     .collection("tours")
     .doc(tourId)
@@ -45,21 +55,8 @@ export const enviarLinkFotos = onCall(async (request) => {
 
   const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
   
-  const driveFolderUrl = typeof tour.driveFolderUrl === "string" ? tour.driveFolderUrl : "";
-  const driveLinkHtml = driveFolderUrl 
-    ? (() => {
-        try {
-          const parsed = new URL(driveFolderUrl);
-          if (parsed.protocol === "https:") {
-            return `<p>Fotos: ${sanitizeHtmlText(driveFolderUrl)}</p>`;
-          }
-        } catch {
-          // Invalid URL, skip it
-        }
-        return "";
-      })()
-    : "";
-  
+  const driveLinkHtml = buildDriveLinkHtml(driveFolderUrl);
+
   const htmlBody = [
     `<p>${sanitizeHtmlText(customMessage || DEFAULT_MESSAGE)}</p>`,
     htmlExtra,

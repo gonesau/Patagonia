@@ -15,9 +15,9 @@ describe("C1 - tour scope for guides", () => {
     await assertFails(db.doc("tours/tour2").get());
   });
 
-  it("C1 guia1 can read inscripciones of assigned tour1", async () => {
+  it("C1 guia1 cannot read inscripciones of assigned tour1 directly (C6: served by callable without finances)", async () => {
     const db = ctx(getEnv(), "guia1").firestore();
-    await assertSucceeds(db.collection("tours/tour1/inscripciones").get());
+    await assertFails(db.collection("tours/tour1/inscripciones").get());
   });
 
   it("C1 guia1 cannot read inscripciones of unassigned tour2 (collection)", async () => {
@@ -51,11 +51,16 @@ describe("C1 - tour scope for guides", () => {
     expect(snapshot.docs.map((document) => document.id)).toEqual(["tour1"]);
   });
 
-  it.each(["operador1", "admin1"])("C1 %s can read every tour and its inscripciones", async (uid) => {
+  it.each(["operador1", "admin1"])("C1 %s can read every tour and its notificaciones", async (uid) => {
     const db = ctx(getEnv(), uid).firestore();
     await assertSucceeds(db.doc("tours/tour1").get());
     await assertSucceeds(db.doc("tours/tour2").get());
-    await assertSucceeds(db.collection("tours/tour2/inscripciones").get());
     await assertSucceeds(db.doc("notificaciones/notif-tour2").get());
+  });
+
+  it("C1 admin1 (verFinanzas) can read the inscripciones of every tour", async () => {
+    const db = ctx(getEnv(), "admin1").firestore();
+    await assertSucceeds(db.collection("tours/tour1/inscripciones").get());
+    await assertSucceeds(db.collection("tours/tour2/inscripciones").get());
   });
 });

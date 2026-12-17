@@ -402,14 +402,19 @@ export function VagosInscritosPanel({
           ) : null
         }
         headers={[
-          <input
-            aria-label="Seleccionar todos"
-            checked={activas.length > 0 && selectedIds.size === activas.length}
-            className="h-4 w-4 accent-accent"
-            onChange={(e) => handleSelectAll(e.target.checked)}
-            title="Seleccionar todos"
-            type="checkbox"
-          />,
+          ...(!isReadOnly
+            ? [
+                <input
+                  aria-label="Seleccionar todos"
+                  checked={activas.length > 0 && selectedIds.size === activas.length}
+                  className="h-4 w-4 accent-accent"
+                  key="select-all"
+                  onChange={(e) => handleSelectAll(e.target.checked)}
+                  title="Seleccionar todos"
+                  type="checkbox"
+                />,
+              ]
+            : []),
           "Nombre",
           "Teléfono",
           "Correo",
@@ -446,7 +451,7 @@ export function VagosInscritosPanel({
         rows={visibles.map((item) => ({
           key: item.id,
           cells: [
-            selectionCheckbox(item),
+            ...(!isReadOnly ? [selectionCheckbox(item)] : []),
             renderNameButton(item),
             item.vagoTelefono || EMPTY_VALUE,
             item.vagoEmail || EMPTY_VALUE,
