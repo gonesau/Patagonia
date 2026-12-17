@@ -57,7 +57,7 @@ describe("C7 - auditoria integrity", () => {
   function buildAuditEntry(overrides: Record<string, unknown> = {}): Record<string, unknown> {
     return {
       usuarioId: uid,
-      email: `${uid}@test.com`,
+      usuarioEmail: `${uid}@test.com`,
       accion: "tour.update",
       entidad: "tours",
       timestamp: firebase.firestore.FieldValue.serverTimestamp(),
@@ -78,7 +78,7 @@ describe("C7 - auditoria integrity", () => {
 
   it("C7 auditoria create fails when email differs from the token email", async () => {
     const db = ctx(getEnv(), uid).firestore();
-    await assertFails(db.collection("auditoria").add(buildAuditEntry({ email: "otro@test.com" })));
+    await assertFails(db.collection("auditoria").add(buildAuditEntry({ usuarioEmail: "otro@test.com" })));
   });
 
   it("C7 auditoria create fails when timestamp is not request.time", async () => {
