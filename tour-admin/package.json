@@ -9,7 +9,8 @@
     "typecheck": "tsc -b --pretty",
     "lint": "eslint .",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:rules": "firebase emulators:exec --only firestore,storage --project demo-patagonia \"vitest run --config vitest.rules.config.ts\""
   },
   "dependencies": {
     "@fullcalendar/core": "^6.1.20",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@firebase/rules-unit-testing": "^5.0.2",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^24.12.2",
@@ -46,6 +48,7 @@
     "eslint": "^10.2.1",
     "eslint-plugin-react-hooks": "^7.1.1",
     "eslint-plugin-react-refresh": "^0.5.2",
+    "firebase-tools": "^15.40.0",
     "globals": "^17.5.0",
     "jsdom": "^29.1.1",
     "postcss": "^8.5.12",
