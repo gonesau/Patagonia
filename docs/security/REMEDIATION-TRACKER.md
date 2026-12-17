@@ -70,3 +70,5 @@ Requisitos de despliegue (en este orden):
 3. Desplegar indices, habilitar TTL en egistro_rate_limits.expiraEn, luego functions y por ultimo reglas.
 4. Editar oles/guia existente: quitar permisos de escritura de vagos y de transporte.
 5. Verificar en el entorno desplegado la IP real del rate limit y revocar a mano las carpetas de Drive anteriores.
+## Estado del despliegue (2026-12-17)
+NO desplegado. La sesion de Firebase CLI expiro (HTTP 401) y no hay credenciales de Admin SDK ni gcloud. Pendiente en orden: 1) migrateLegacyRoles (dry-run y --apply), 2) backfill 005 (dry-run y real), 3) firebase deploy --only firestore:indexes (incluye TTL de registro_rate_limits.expiraEn via fieldOverrides), 4) functions, 5) reglas y storage, 6) recortar roles/guia. No desplegar las functions sin haber sembrado roles: ya no existe el fallback a roles por defecto.

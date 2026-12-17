@@ -108,6 +108,12 @@
         { "arrayConfig": "CONTAINS", "queryScope": "COLLECTION" },
         { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
       ]
+    },
+    {
+      "collectionGroup": "registro_rate_limits",
+      "fieldPath": "expiraEn",
+      "ttl": true,
+      "indexes": []
     }
   ]
 }
