@@ -17,6 +17,7 @@ async function runIgnoringMissingUser(uid: string, operation: string, action: ()
       return;
     }
     logger.error("Auth session operation failed", { uid, operation, error });
+    throw error;
   }
 }
 

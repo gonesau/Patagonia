@@ -3,12 +3,13 @@ import { logger } from "firebase-functions";
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { FieldValue } from "firebase-admin/firestore";
 import { getAuth, type UserRecord } from "firebase-admin/auth";
-import { assertActiveUserWithPermission, type AuthorizedCaller } from "../shared/authorization";
+import { assertActiveUserWithPermission, loadRoleRecord, type AuthorizedCaller } from "../shared/authorization";
 import { readPayload } from "../shared/callableInput";
 import { roleHasPermission, type PermissionAction, type PermissionResource } from "../shared/defaultRoles";
 import { adminDb } from "../shared/firebaseAdmin";
 import { sanitizeHtmlText } from "../shared/htmlEscape";
 import { sendEmail } from "../shared/emailService";
+import { assertCallerIsAdmin, assertRoleWithinCallerGrant, isAdminRoleId } from "../shared/roleGrant";
 
 export { sanitizeHtmlText };
 
@@ -105,13 +106,25 @@ function assertCanAssignRoles(caller: AuthorizedCaller): void {
   throw new HttpsError("permission-denied", "No tienes permisos para realizar esta acción.");
 }
 
-async function assertAssignableRole(roleId: string): Promise<{ requiresGuide: boolean }> {
-  const roleSnap = await adminDb.collection("roles").doc(roleId).get();
-  const roleData = roleSnap.data();
-  if (!roleSnap.exists || !roleData || roleData.activo === false) {
+async function assertAssignableRole(caller: AuthorizedCaller, roleId: string): Promise<{ requiresGuide: boolean }> {
+  const targetRole = await loadRoleRecord(roleId);
+  if (!targetRole || !targetRole.activo) {
     throw new HttpsError("invalid-argument", "El rol indicado no es válido.");
   }
-  return { requiresGuide: roleData.restringeToursAsignados === true };
+  try {
+    assertRoleWithinCallerGrant(caller, targetRole);
+  } catch (error) {
+    logger.warn("createSystemUser denied: target role exceeds caller grant", { uid: caller.uid, roleId });
+    throw error;
+  }
+  return { requiresGuide: targetRole.restringeToursAsignados };
+}
+
+function assertCallerMayModifyProfile(caller: AuthorizedCaller, profile: Record<string, unknown>): void {
+  if (!isAdminRoleId(String(profile.rol ?? ""))) {
+    return;
+  }
+  assertCallerIsAdmin(caller);
 }
 
 async function assertGuideReference(guiaId: string | null, requiresGuide: boolean): Promise<void> {
@@ -169,6 +182,7 @@ async function resolveExistingAuthUser(existingUser: UserRecord, caller: Authori
     logger.warn("createSystemUser rejected: permanently deleted user", { uid: existingUser.uid, by: caller.uid });
     throw new HttpsError("failed-precondition", GENERIC_CREATE_ERROR);
   }
+  assertCallerMayModifyProfile(caller, profile);
   const userRecord = await reactivateAuthUser(existingUser, caller);
   return { userRecord, isNewAuthUser: false, isReactivation: true };
 }
@@ -265,7 +279,7 @@ export async function createSystemUserHandler(
   assertCanAssignRoles(caller);
   const input = parseInput(request.data);
 
-  const { requiresGuide } = await assertAssignableRole(input.roleId);
+  const { requiresGuide } = await assertAssignableRole(caller, input.roleId);
   await assertGuideReference(input.guiaId, requiresGuide);
 
   const resolved = await resolveAuthUser(input, caller);

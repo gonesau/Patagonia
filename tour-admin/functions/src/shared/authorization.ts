@@ -35,7 +35,7 @@ export function assertAuthenticated(request: CallableRequest): string {
   return request.auth.uid;
 }
 
-function mapRoleDocument(id: string, data: Record<string, unknown>): RoleRecord {
+export function mapRoleDocument(id: string, data: Record<string, unknown>): RoleRecord {
   return {
     id,
     nombre: String(data.nombre ?? id),
@@ -50,6 +50,14 @@ function mapRoleDocument(id: string, data: Record<string, unknown>): RoleRecord 
 
 function readGuiaId(userData: Record<string, unknown>): string | null {
   return typeof userData.guiaId === "string" && userData.guiaId.length > 0 ? userData.guiaId : null;
+}
+
+export async function loadRoleRecord(roleId: string): Promise<RoleRecord | null> {
+  const roleSnap = await adminDb.collection("roles").doc(roleId).get();
+  if (!roleSnap.exists) {
+    return null;
+  }
+  return mapRoleDocument(roleId, (roleSnap.data() ?? {}) as Record<string, unknown>);
 }
 
 export async function loadUserRole(uid: string): Promise<LoadedUserRole> {

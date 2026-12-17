@@ -68,6 +68,11 @@ const USER_MANAGER_ROLE = buildCustomRole({
   permisos: { usuarios: VIEW_UPDATE },
 });
 
+const USER_AND_ROLE_MANAGER_ROLE = buildCustomRole({
+  id: "gestorUsuariosRoles",
+  permisos: { usuarios: VIEW_UPDATE, roles: VIEW_UPDATE },
+});
+
 const UPDATE_ONLY_ROLE = buildCustomRole({
   id: "soloActualizar",
   permisos: {
@@ -103,6 +108,7 @@ export const SEEDED_ROLES: RoleRecord[] = [
   ACCOUNTANT_ROLE,
   TOUR_EDITOR_ROLE,
   USER_MANAGER_ROLE,
+  USER_AND_ROLE_MANAGER_ROLE,
   UPDATE_ONLY_ROLE,
   BACKUP_OPERATOR_ROLE,
   BACKUP_VIEWER_ROLE,

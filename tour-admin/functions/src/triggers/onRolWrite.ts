@@ -38,7 +38,8 @@ export function hasRoleAccessChanged(before: RoleData, after: RoleData): boolean
   }
   return (
     stableSerialize(before.permisos) !== stableSerialize(after.permisos) ||
-    Boolean(before.restringeToursAsignados) !== Boolean(after.restringeToursAsignados)
+    Boolean(before.restringeToursAsignados) !== Boolean(after.restringeToursAsignados) ||
+    Boolean(before.verFinanzas) !== Boolean(after.verFinanzas)
   );
 }
 

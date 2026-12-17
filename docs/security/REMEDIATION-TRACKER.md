@@ -27,14 +27,14 @@ Estados: `pendiente`, `en curso`, `implementado`, `verificado`, `rechazado`.
 ## Causas raiz
 | Causa | Fase | Hallazgos | Modelo | Estado | Prueba | Commit | Nota de validacion |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| C1 Alcance del guia en reglas | 1 | 1, 2, 22, 23, 24 | Sonnet | pendiente | | | |
-| C2 Guard en callables Drive y correo | 1 | 3, 6, 7, 29, 30, 40 | Sonnet/Haiku | pendiente | | | |
-| C3 createSystemUser y saveRole | 1 | 4, 5, 8, 41 | Sonnet | pendiente | | | |
-| C4 Desactivacion de usuario y rol | 1 | 9, 10, 25 | Sonnet | pendiente | | | |
-| C5 Comprobantes en Storage | 1 | 11, 12, 13, 54, 55 | Sonnet | pendiente | | | |
-| C6 Finanzas en Firestore | 1 | 15, 16, 18 | Sonnet | pendiente | | | |
-| C7 usuarios_sistema, legacy, auditoria | 1 | 17, 19, 20, 21 | Sonnet | pendiente | | | |
-| C8 Backup callables y storage | 1 | 49, 53 | Haiku | pendiente | | | |
+| C1 Alcance del guia en reglas | 1 | 1, 2, 22, 23, 24 | Sonnet | verificado | rules-tests/c1; revisado por Opus y security-review | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C2 Guard en callables Drive y correo | 1 | 3, 6, 7, 29, 30, 40 | Sonnet/Haiku | verificado | functions tests tourCallablesAuthorization | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C3 createSystemUser y saveRole | 1 | 4, 5, 8, 41 | Sonnet | verificado | functions tests + revision: tope de grant y admin | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C4 Desactivacion de usuario y rol | 1 | 9, 10, 25 | Sonnet | verificado | rules-tests c4 + accessTriggers | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C5 Comprobantes en Storage | 1 | 11, 12, 13, 54, 55 | Sonnet | verificado | rules-tests/c5 | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C6 Finanzas en Firestore | 1 | 15, 16, 18 | Sonnet | verificado | rules-tests/c6; HUECO: lectura de montos en inscripciones, pasa a C13/F3 | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C7 usuarios_sistema, legacy, auditoria | 1 | 17, 19, 20, 21 | Sonnet | verificado | rules-tests c7, c7b | fase-1 | Opus: suite de reglas, tests y build en verde |
+| C8 Backup callables y storage | 1 | 49, 53 | Haiku | verificado | rules-tests c8 + restoreBackup.test | fase-1 | Opus: suite de reglas, tests y build en verde |
 | C9 Vinculacion de identidad | 2 | 26, 27, 28, 33, 36, 37, 38, 48, 62 | Sonnet | pendiente | | | |
 | C10 Inyeccion HTML y cabeceras | 2 | 31, 34, 35, 39, 42, 43, 50, 51 | Haiku | pendiente | | | |
 | C11 Rate limit | 2 | 32, 45, 46 | Sonnet | pendiente | | | |

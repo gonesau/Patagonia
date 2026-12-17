@@ -103,6 +103,47 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys().hasAny(inscripcionFinancialFields());
     }
 
+    // usuarios_sistema: fields editable with usuarios.update alone.
+    function plainUserFields() {
+      return ['nombre', 'actualizadoEn'];
+    }
+
+    // usuarios_sistema: fields that decide access or identity; they also need roles.update.
+    function privilegedUserFields() {
+      return ['rol', 'guiaId', 'activo', 'eliminadoDefinitivamente', 'eliminadoEn', 'eliminadoPor', 'invitacionPendiente', 'email'];
+    }
+
+    function changedUserFields() {
+      return request.resource.data.diff(resource.data).affectedKeys();
+    }
+
+    function canEditUserFields() {
+      return changedUserFields().hasOnly(plainUserFields())
+        || (hasPerm('roles', 'update') && changedUserFields().hasOnly(plainUserFields().concat(privilegedUserFields())));
+    }
+
+    function isCallerAdminRole() {
+      return userDoc().data.rol == 'admin';
+    }
+
+    // Only an admin may touch an admin account or hand out the admin role.
+    function touchesAdminAccount() {
+      return resource.data.get('rol', null) == 'admin' || request.resource.data.get('rol', null) == 'admin';
+    }
+
+    function canUpdateOwnUserDoc(userId) {
+      return isActiveUser()
+        && request.auth.uid == userId
+        && changedUserFields().hasOnly(['ultimoAcceso', 'actualizadoEn']);
+    }
+
+    function canManageOtherUserDoc(userId) {
+      return hasPerm('usuarios', 'update')
+        && request.auth.uid != userId
+        && canEditUserFields()
+        && (!touchesAdminAccount() || isCallerAdminRole());
+    }
+
     function notificationTourId() {
       return request.method == 'create' ? request.resource.data.get('tourId', null) : resource.data.get('tourId', null);
     }
@@ -198,18 +239,7 @@ service cloud.firestore {
       allow read: if hasPerm('usuarios', 'view') || (isAuth() && request.auth.uid == userId);
       allow create: if false; // solo Admin SDK / createSystemUser
       allow delete: if false; // soft-delete vía update controlado
-      allow update: if (
-        isActiveUser()
-        && request.auth.uid == userId
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ultimoAcceso', 'actualizadoEn'])
-      ) || (
-        hasPerm('usuarios', 'update')
-        && request.auth.uid != userId
-        && (
-          !request.resource.data.diff(resource.data).affectedKeys().hasAny(['rol', 'guiaId', 'activo'])
-          || hasPerm('roles', 'update')
-        )
-      );
+      allow update: if canUpdateOwnUserDoc(userId) || canManageOtherUserDoc(userId);
     }
 
     match /categoriasCompra/{itemId} {

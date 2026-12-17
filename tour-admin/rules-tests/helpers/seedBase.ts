@@ -26,6 +26,7 @@ const SEED_USERS: SeedUser[] = [
   { uid: "sinRol1", rol: "guia", guiaId: "g1" },
   { uid: "editor1", rol: "editorTours" },
   { uid: "userManager1", rol: "gestorUsuarios" },
+  { uid: "userRoleManager1", rol: "gestorUsuariosRoles" },
   { uid: "updater1", rol: "soloActualizar" },
   { uid: "backup1", rol: "respaldos" },
   { uid: "backupViewer1", rol: "lectorRespaldos" },

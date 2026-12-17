@@ -91,6 +91,12 @@ describe("hasRoleAccessChanged", () => {
     expect(hasRoleAccessChanged(base, { ...base, permisos: { tours: { view: true, update: true } } })).toBe(true);
     expect(hasRoleAccessChanged(base, { ...base, restringeToursAsignados: true })).toBe(true);
   });
+
+  it("detects verFinanzas changes in both directions", () => {
+    expect(hasRoleAccessChanged(base, { ...base, verFinanzas: true })).toBe(true);
+    expect(hasRoleAccessChanged({ ...base, verFinanzas: true }, base)).toBe(true);
+    expect(hasRoleAccessChanged({ ...base, verFinanzas: false }, base)).toBe(false);
+  });
 });
 
 describe("revokeSessionsForRole", () => {

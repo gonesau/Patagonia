@@ -1,35 +1,25 @@
 import { logger } from "firebase-functions";
 import { HttpsError, onCall, type CallableRequest } from "firebase-functions/v2/https";
 import { FieldValue } from "firebase-admin/firestore";
-import { assertActiveUserWithPermission } from "../shared/authorization";
+import { assertActiveUserWithPermission, mapRoleDocument, type AuthorizedCaller } from "../shared/authorization";
 import {
   DEFAULT_ROLE_RECORDS,
+  PERMISSION_ACTIONS,
+  PERMISSION_RESOURCES,
   roleHasPermission,
   type PermissionAction,
   type PermissionResource,
   type RolePermissionMap,
-  type RoleRecord,
 } from "../shared/defaultRoles";
 import { adminDb } from "../shared/firebaseAdmin";
+import {
+  assertCallerIsAdmin,
+  assertFinanceWithinCallerGrant,
+  assertPermissionsWithinCallerGrant,
+  assertRoleWithinCallerGrant,
+  isAdminRoleId,
+} from "../shared/roleGrant";
 
-const RESOURCES: PermissionResource[] = [
-  "dashboard",
-  "vagos",
-  "guias",
-  "transporte",
-  "tours",
-  "calendario",
-  "plantillas",
-  "compras",
-  "reportes",
-  "administracion",
-  "configuracion",
-  "backup",
-  "usuarios",
-  "roles",
-];
-
-const ACTIONS: PermissionAction[] = ["view", "create", "update", "delete"];
 const ROLE_ID_PATTERN = /^[a-z][a-z0-9_-]{1,62}$/;
 
 interface SaveRolePayload {
@@ -46,7 +36,7 @@ function normalizePermisos(
   input: SaveRolePayload["permisos"],
 ): RolePermissionMap {
   const result = {} as RolePermissionMap;
-  for (const resource of RESOURCES) {
+  for (const resource of PERMISSION_RESOURCES) {
     const source = input?.[resource] ?? {};
     result[resource] = {
       view: source.view === true,
@@ -74,16 +64,14 @@ function assertNotEditingOwnRole(callerRoleId: string, targetRoleId: string): vo
   throw new HttpsError("failed-precondition", "No puedes modificar el rol que tienes asignado.");
 }
 
-export function assertPermissionsWithinCallerGrant(
-  callerRole: RoleRecord,
-  requested: RolePermissionMap,
+function assertScopeRestrictionNotRemoved(
+  caller: AuthorizedCaller,
+  existing: Record<string, unknown> | undefined,
+  requestedRestriction: boolean,
 ): void {
-  for (const resource of RESOURCES) {
-    for (const action of ACTIONS) {
-      if (requested[resource][action] === true && !roleHasPermission(callerRole, resource, action)) {
-        throw new HttpsError("permission-denied", "No puedes otorgar permisos que no posees.");
-      }
-    }
+  const isRemovingRestriction = existing?.restringeToursAsignados === true && !requestedRestriction;
+  if (isRemovingRestriction) {
+    assertCallerIsAdmin(caller);
   }
 }
 
@@ -99,7 +87,7 @@ function ensureAdminLockoutProtection(
   if (!isActive) {
     throw new HttpsError("failed-precondition", "El rol admin no puede desactivarse.");
   }
-  for (const action of ACTIONS) {
+  for (const action of PERMISSION_ACTIONS) {
     if (permisos.roles[action] !== true) {
       throw new HttpsError(
         "failed-precondition",
@@ -164,6 +152,14 @@ export async function saveRoleHandler(request: CallableRequest): Promise<{ id: s
   const permisos = normalizePermisos(payload.permisos);
   ensureAdminLockoutProtection(roleId, esSistema || roleId === "admin", permisos, payload.activo !== false);
   assertPermissionsWithinCallerGrant(caller.role, permisos);
+  assertFinanceWithinCallerGrant(caller.role, Boolean(payload.verFinanzas));
+  assertScopeRestrictionNotRemoved(caller, existing, Boolean(payload.restringeToursAsignados));
+  if (existing) {
+    assertRoleWithinCallerGrant(caller, mapRoleDocument(roleId, existing));
+  }
+  if (isAdminRoleId(roleId)) {
+    assertCallerIsAdmin(caller);
+  }
 
   const isCreate = !existingSnap.exists;
   if (isCreate && !roleHasPermission(caller.role, "roles", "create")) {

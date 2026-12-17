@@ -7,8 +7,9 @@ vi.mock("../shared/firebaseAdmin", async () => ({
 }));
 
 import { fakeAdminDb } from "../testing/fakeAdminDb";
-import { assertPermissionsWithinCallerGrant, saveRoleHandler, seedDefaultRolesHandler } from "./rolesCallables";
+import { saveRoleHandler, seedDefaultRolesHandler } from "./rolesCallables";
 import { DEFAULT_ROLE_RECORDS } from "../shared/defaultRoles";
+import { assertPermissionsWithinCallerGrant } from "../shared/roleGrant";
 
 const ALL_ACTIONS = { view: true, create: true, update: true, delete: true };
 
@@ -102,6 +103,94 @@ describe("saveRoleHandler", () => {
       ),
     ).rejects.toMatchObject({ code: "failed-precondition" });
     expect(fakeAdminDb.read("roles/admin")).toMatchObject({ activo: true });
+  });
+
+  describe("privilege ceilings", () => {
+    const rolesEditorWithCreate = {
+      activo: true,
+      permisos: { roles: { view: true, update: true, create: true }, tours: { view: true, update: true } },
+    };
+
+    function seedFinanceScenario(): void {
+      fakeAdminDb.reset({
+        "usuarios_sistema/admin": { activo: true, rol: "admin" },
+        "usuarios_sistema/editor": { activo: true, rol: "roleseditor" },
+        "usuarios_sistema/financeEditor": { activo: true, rol: "financeeditor" },
+        "roles/admin": { activo: true, esSistema: true, verFinanzas: true, permisos: adminPermissions() },
+        "roles/roleseditor": rolesEditorWithCreate,
+        "roles/financeeditor": { ...rolesEditorWithCreate, verFinanzas: true },
+        "roles/finance": { activo: true, verFinanzas: true, permisos: { tours: { view: true } } },
+        "roles/scoped": { activo: true, restringeToursAsignados: true, permisos: { tours: { view: true } } },
+        "roles/powerful": { activo: true, permisos: { tours: { view: true, update: true, delete: true } } },
+      });
+    }
+
+    beforeEach(seedFinanceScenario);
+
+    it("rejects granting verFinanzas when the caller lacks it", async () => {
+      await expect(
+        saveRoleHandler(buildRequest("editor", rolePayload({ nombre: "Nuevo Rol", verFinanzas: true }))),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      expect(fakeAdminDb.read("roles/nuevo-rol")).toBeUndefined();
+    });
+
+    it("allows granting verFinanzas when the caller holds it", async () => {
+      await expect(
+        saveRoleHandler(buildRequest("financeEditor", rolePayload({ nombre: "Nuevo Rol", verFinanzas: true }))),
+      ).resolves.toEqual({ id: "nuevo-rol" });
+      expect(fakeAdminDb.read("roles/nuevo-rol")).toMatchObject({ verFinanzas: true });
+    });
+
+    it("rejects a non-admin removing the tour restriction of an existing role", async () => {
+      await expect(
+        saveRoleHandler(
+          buildRequest("editor", rolePayload({ id: "scoped", permisos: { tours: { view: true } }, restringeToursAsignados: false })),
+        ),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      expect(fakeAdminDb.read("roles/scoped")).toMatchObject({ restringeToursAsignados: true });
+    });
+
+    it("lets a non-admin keep the tour restriction of an existing role", async () => {
+      await expect(
+        saveRoleHandler(
+          buildRequest("editor", rolePayload({ id: "scoped", permisos: { tours: { view: true } }, restringeToursAsignados: true })),
+        ),
+      ).resolves.toEqual({ id: "scoped" });
+    });
+
+    it("lets an admin remove the tour restriction of an existing role", async () => {
+      await expect(
+        saveRoleHandler(
+          buildRequest("admin", rolePayload({ id: "scoped", permisos: { tours: { view: true } }, restringeToursAsignados: false })),
+        ),
+      ).resolves.toEqual({ id: "scoped" });
+      expect(fakeAdminDb.read("roles/scoped")).toMatchObject({ restringeToursAsignados: false });
+    });
+
+    it("rejects a non-admin editing an existing role with more permissions than its own", async () => {
+      await expect(
+        saveRoleHandler(buildRequest("editor", rolePayload({ id: "powerful", permisos: { tours: { view: true } } }))),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      expect(fakeAdminDb.read("roles/powerful")).toMatchObject({ permisos: { tours: { delete: true } } });
+    });
+
+    it("rejects a non-admin editing an existing role that grants verFinanzas", async () => {
+      await expect(
+        saveRoleHandler(
+          buildRequest("editor", rolePayload({ id: "finance", permisos: { tours: { view: true } }, verFinanzas: false })),
+        ),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      expect(fakeAdminDb.read("roles/finance")).toMatchObject({ verFinanzas: true });
+    });
+
+    it("rejects a non-admin deactivating an existing role with more permissions than its own", async () => {
+      await expect(
+        saveRoleHandler(
+          buildRequest("editor", rolePayload({ id: "powerful", permisos: { tours: { view: true } }, activo: false })),
+        ),
+      ).rejects.toMatchObject({ code: "permission-denied" });
+      expect(fakeAdminDb.read("roles/powerful")).toMatchObject({ activo: true });
+    });
   });
 });
 

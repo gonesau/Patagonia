@@ -190,6 +190,79 @@ describe("createSystemUserHandler", () => {
     });
   });
 
+  describe("target role ceiling", () => {
+    const rolesCreator = {
+      "usuarios_sistema/creator": { activo: true, rol: "creator" },
+      "roles/creator": {
+        activo: true,
+        permisos: { usuarios: { view: true, create: true, update: true }, roles: { view: true, update: true }, tours: { view: true } },
+      },
+      "roles/toursEditor": { activo: true, permisos: { tours: { view: true, update: true } } },
+      "roles/finance": { activo: true, verFinanzas: true, permisos: { tours: { view: true } } },
+      "roles/toursViewer": { activo: true, permisos: { tours: { view: true } } },
+    };
+
+    beforeEach(() => seedDatabase(rolesCreator));
+
+    it("rejects assigning a role with permissions the caller does not hold", async () => {
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "toursEditor" })))).rejects.toMatchObject({
+        code: "permission-denied",
+      });
+      expect(authMock.createUser).not.toHaveBeenCalled();
+    });
+
+    it("rejects assigning a role with verFinanzas when the caller lacks it", async () => {
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "finance" })))).rejects.toMatchObject({
+        code: "permission-denied",
+      });
+      expect(authMock.createUser).not.toHaveBeenCalled();
+    });
+
+    it("rejects assigning the admin role as a non-admin even with equal permissions", async () => {
+      seedDatabase({
+        ...rolesCreator,
+        "roles/admin": { activo: true, esSistema: true, permisos: FULL_ACCESS },
+        "roles/creator": { activo: true, permisos: FULL_ACCESS },
+      });
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "admin" })))).rejects.toMatchObject({
+        code: "permission-denied",
+      });
+      expect(authMock.createUser).not.toHaveBeenCalled();
+    });
+
+    it("allows assigning a role within the caller grant", async () => {
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "toursViewer" })))).resolves.toMatchObject({
+        uid: "new-uid",
+      });
+    });
+
+    it("allows an admin to assign the admin role", async () => {
+      await expect(createSystemUserHandler(buildRequest("admin", validPayload({ rol: "admin" })))).resolves.toMatchObject({
+        uid: "new-uid",
+      });
+    });
+
+    it("applies the role ceiling on the reactivation path", async () => {
+      authMock.getUserByEmail.mockResolvedValue({ uid: "old-uid" });
+      seedDatabase({ ...rolesCreator, "usuarios_sistema/old-uid": { activo: false, rol: "operador" } });
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "toursEditor" })))).rejects.toMatchObject({
+        code: "permission-denied",
+      });
+      expect(authMock.updateUser).not.toHaveBeenCalled();
+      expect(fakeAdminDb.read("usuarios_sistema/old-uid")).toMatchObject({ activo: false, rol: "operador" });
+    });
+
+    it("does not let a non-admin reactivate and overwrite a deactivated admin profile", async () => {
+      authMock.getUserByEmail.mockResolvedValue({ uid: "old-admin" });
+      seedDatabase({ ...rolesCreator, "usuarios_sistema/old-admin": { activo: false, rol: "admin" } });
+      await expect(createSystemUserHandler(buildRequest("creator", validPayload({ rol: "toursViewer" })))).rejects.toMatchObject({
+        code: "permission-denied",
+      });
+      expect(authMock.updateUser).not.toHaveBeenCalled();
+      expect(fakeAdminDb.read("usuarios_sistema/old-admin")).toMatchObject({ activo: false, rol: "admin" });
+    });
+  });
+
   it("rolls back a newly created auth user when the profile cannot be written", async () => {
     const failingProfile = vi.spyOn(fakeAdminDb, "write").mockImplementation(() => {
       throw new Error("firestore down");
