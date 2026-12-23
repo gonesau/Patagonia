@@ -21,6 +21,7 @@ export function ConfigProvider({ children }: { children: ReactNode }) {
   return <ConfigContext.Provider value={value}>{children}</ConfigContext.Provider>;
 }
 
+// eslint-disable-next-line react-refresh/only-export-components -- hook paired with provider
 export function useConfig() {
   const context = useContext(ConfigContext);
   if (!context) {

@@ -1,7 +1,7 @@
 {
   "name": "patagonia-functions",
   "scripts": {
-    "build": "tsc",
+    "build": "node -e \"fs.rmSync('lib',{recursive:true,force:true})\" && tsc",
     "serve": "firebase emulators:start --only functions",
     "deploy": "firebase deploy --only functions",
     "test": "vitest run"

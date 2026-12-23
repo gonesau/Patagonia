@@ -1,4 +1,5 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
+import { HttpsError } from "firebase-functions/v2/https";
 import { adminDb } from "../shared/firebaseAdmin.js";
 import {
   camposConsultaIdentidad,
@@ -153,14 +154,21 @@ export const firestoreRegistroRepositorio: RegistroRepositorio = {
   },
 
   async listarLinks(tourId) {
-    const snapshot = await links().where("tourId", "==", tourId).limit(50).get();
+    const snapshot = await links().where("tourId", "==", tourId).orderBy("creadoEn", "desc").limit(50).get();
     return snapshot.docs
       .map((item) => aLink(item.id, item.data()))
       .sort((left, right) => right.creadoEn.getTime() - left.creadoEn.getTime());
   },
 
   async revocarLink(token) {
-    await links().doc(token).update({ estado: "revocado" });
+    const ref = links().doc(token);
+    await adminDb.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists || snap.data()?.estado !== "pendiente") {
+        throw new HttpsError("failed-precondition", "Solo se puede revocar un link pendiente.");
+      }
+      tx.update(ref, { estado: "revocado" });
+    });
   },
 
   async buscarCandidatos(identificador: IdentificadorParseado) {
@@ -265,9 +273,12 @@ async function asegurarUnicidadDeIdentidad(
 ): Promise<void> {
   const consultas = consultasDeUnicidad(identidad);
   const resultados = await Promise.all(
-    consultas.map((item) => tx.get(adminDb.collection("vagos").where(item.campo, "==", item.valor).limit(1))),
+    consultas.map((item) => tx.get(adminDb.collection("vagos").where(item.campo, "==", item.valor).limit(5))),
   );
-  if (resultados.some((resultado) => !resultado.empty)) {
+  const existeActivo = resultados.some((resultado) =>
+    resultado.docs.some((doc) => esCandidatoActivo(aCandidato(aVago(doc.id, doc.data())))),
+  );
+  if (existeActivo) {
     throw new Error("REQUIERE_CONFIRMACION");
   }
 }
@@ -346,6 +357,8 @@ async function completarEnTransaccion(
     vagoTelefono: vago.telefono,
     estado: "inscrito",
     montoTotal: tour.precioVenta ?? 0,
+    montoCobrado: 0,
+    montoDevuelto: 0,
     montoPagado: 0,
     estadoPago: "pendiente",
     inscritoEn: FieldValue.serverTimestamp(),

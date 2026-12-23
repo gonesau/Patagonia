@@ -4,7 +4,6 @@ const require = createRequire(import.meta.url);
 
 export function initAdmin() {
   // Reuse firebase-admin dependency from functions workspace.
-  // eslint-disable-next-line import/no-relative-packages
   const admin = require("../../functions/node_modules/firebase-admin");
   if (admin.apps.length === 0) {
     admin.initializeApp();

@@ -107,10 +107,6 @@ export const DEFAULT_ROLE_RECORDS: RoleRecord[] = [
   },
 ];
 
-export function getDefaultRoleRecord(roleId: string): RoleRecord | null {
-  return DEFAULT_ROLE_RECORDS.find((role) => role.id === roleId) ?? null;
-}
-
 export function roleHasPermission(
   role: RoleRecord,
   resource: PermissionResource,

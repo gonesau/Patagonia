@@ -1,13 +1,17 @@
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "../shared/firebaseAdmin";
-import { assertAdmin, getFirestoreAdmin } from "../shared/backupConfig";
+import { assertBackupPermission, getFirestoreAdmin } from "../shared/backupConfig";
+import { readPayload } from "../shared/callableInput";
+
+const MAX_BACKUP_ID_LENGTH = 128;
 
 export const getBackupStatus = onCall(async (request) => {
-  await assertAdmin(request);
+  await assertBackupPermission(request, "view");
 
-  const { backupId } = request.data as { backupId?: string };
-  if (!backupId) {
+  const payload = readPayload(request.data);
+  const backupId = typeof payload.backupId === "string" ? payload.backupId.trim() : "";
+  if (!backupId || backupId.length > MAX_BACKUP_ID_LENGTH || backupId.includes("/")) {
     throw new HttpsError("invalid-argument", "backupId es obligatorio.");
   }
 

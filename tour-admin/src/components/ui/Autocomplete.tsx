@@ -49,8 +49,9 @@ export function Autocomplete({
   const [highlightedIndex, setHighlightedIndex] = useState<number>(-1);
 
   const trimmedQuery = query.trim();
+  const visibleOptions = !selected && trimmedQuery.length >= minQueryLength ? options : [];
   const isListVisible = !selected && isOpen && trimmedQuery.length >= minQueryLength;
-  const highlightedOption = isListVisible ? options[highlightedIndex] : undefined;
+  const highlightedOption = isListVisible ? visibleOptions[highlightedIndex] : undefined;
   const isQueryTooShort = !selected && trimmedQuery.length > 0 && trimmedQuery.length < minQueryLength;
   const describedBy = [isQueryTooShort ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
 
@@ -76,15 +77,10 @@ export function Autocomplete({
 
   useEffect(() => {
     if (selected) {
-      setQuery("");
-      setOptions([]);
-      setIsOpen(false);
       return;
     }
     const term = query.trim();
     if (term.length < minQueryLength) {
-      setOptions([]);
-      setIsLoading(false);
       return;
     }
     const timer = window.setTimeout(() => {
@@ -125,7 +121,7 @@ export function Autocomplete({
     if (event.key === "ArrowDown") {
       event.preventDefault();
       setIsOpen(true);
-      setHighlightedIndex((current) => Math.min(current + 1, options.length - 1));
+      setHighlightedIndex((current) => Math.min(current + 1, visibleOptions.length - 1));
       return;
     }
     if (event.key === "ArrowUp") {
@@ -224,10 +220,10 @@ export function Autocomplete({
             id={listboxId}
             role="listbox"
           >
-            {options.length === 0 && !isLoading ? (
+            {visibleOptions.length === 0 && !isLoading ? (
               <li className="px-3 py-2 text-sm text-content-secondary">{emptyMessage}</li>
             ) : (
-              options.map((option, index) => {
+              visibleOptions.map((option, index) => {
                 const isHighlighted = index === highlightedIndex;
                 return (
                   <li

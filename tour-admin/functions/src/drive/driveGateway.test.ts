@@ -46,8 +46,16 @@ describe("createDriveGateway", () => {
 
     expect(removed).toBe(2);
     expect(drive.permissions.delete).toHaveBeenCalledTimes(2);
-    expect(drive.permissions.delete).toHaveBeenCalledWith({ fileId: "folder-1", permissionId: "p-public" });
-    expect(drive.permissions.delete).toHaveBeenCalledWith({ fileId: "folder-1", permissionId: "p-public-2" });
+    expect(drive.permissions.delete).toHaveBeenCalledWith({
+      fileId: "folder-1",
+      permissionId: "p-public",
+      supportsAllDrives: true,
+    });
+    expect(drive.permissions.delete).toHaveBeenCalledWith({
+      fileId: "folder-1",
+      permissionId: "p-public-2",
+      supportsAllDrives: true,
+    });
   });
 
   it("is idempotent when the permission or the folder no longer exists", async () => {

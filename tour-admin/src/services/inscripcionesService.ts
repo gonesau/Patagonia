@@ -62,7 +62,7 @@ async function assertCanEnrollWithoutFinancialAccess(
   if (existing.filter(isActiveInscripcion).length >= cupoMaximo) {
     throw new ServiceError("No hay cupos disponibles para esta ocurrencia.");
   }
-  if (existing.some((item) => item.vagoId === vagoId)) {
+  if (existing.some((item) => isActiveInscripcion(item) && item.vagoId === vagoId)) {
     throw new ServiceError("El vago ya está inscrito en esta ocurrencia.");
   }
 }
@@ -77,8 +77,8 @@ async function assertCanEnrollWithFinancialAccess(
   if (activas >= cupoMaximo) {
     throw new ServiceError("No hay cupos disponibles para esta ocurrencia.");
   }
-  const duplicate = await getDocs(query(ref, where("vagoId", "==", vagoId), limit(1)));
-  if (!duplicate.empty) {
+  const duplicate = await getDocs(query(ref, where("vagoId", "==", vagoId), limit(5)));
+  if (duplicate.docs.some((item) => isActiveInscripcion(item.data() as Inscripcion))) {
     throw new ServiceError("El vago ya está inscrito en esta ocurrencia.");
   }
 }
@@ -147,20 +147,14 @@ export const inscripcionesService = {
       vagoTelefono: vago.telefono,
       estado: "inscrito",
       montoTotal,
+      montoCobrado: 0,
+      montoDevuelto: 0,
       montoPagado: 0,
       estadoPago: "pendiente",
       inscritoEn: serverTimestamp(),
       inscritoPor: userId,
     });
     return created.id;
-  },
-  async updatePaymentState(
-    tourId: string,
-    inscripcionId: string,
-    montoPagado: number,
-    estadoPago: Inscripcion["estadoPago"],
-  ): Promise<void> {
-    await updateDoc(doc(db, "tours", tourId, "inscripciones", inscripcionId), { montoPagado, estadoPago });
   },
   async updateMontoAcordado(tourId: string, inscripcionId: string, nuevoMonto: number, context: AuditContext): Promise<void> {
     const inscripcionRef = doc(db, "tours", tourId, "inscripciones", inscripcionId);

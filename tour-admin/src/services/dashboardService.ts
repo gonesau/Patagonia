@@ -9,7 +9,7 @@ import { guiasService } from "./guiasService";
 import { guiaDocumentosService } from "./guiaDocumentosService";
 import { inscripcionesService } from "./inscripcionesService";
 import { resolveInscritosActivos } from "@/utils/inscritosActivos";
-import { getDefaultRoleById } from "@/domain/roles";
+import { getDefaultRoleById, type Role } from "@/domain/roles";
 import type { UserRole } from "@/types/usuario.types";
 import type { Pago } from "@/types/pago.types";
 import type { Devolucion } from "@/types/devolucion.types";
@@ -18,6 +18,7 @@ import type { TourOcurrencia } from "@/types/tour.types";
 export interface DashboardAuthProfile {
   rol: UserRole;
   guiaId?: string;
+  roleDefinition?: Role | null;
 }
 
 export interface DashboardUpcomingTourRow {
@@ -288,10 +289,10 @@ export async function getDashboardMetrics(
   const monthEnd = endOfMonth(now);
   const { start: periodStart, end: periodEnd, months: periodMonths } = periodToDateRange(period);
 
-  const roleDefinition = auth?.rol ? getDefaultRoleById(auth.rol) : null;
+  const roleDefinition = auth?.roleDefinition ?? (auth?.rol ? getDefaultRoleById(auth.rol) : null);
   const guiaFilter = roleDefinition?.restringeToursAsignados ? (auth?.guiaId ?? "") : undefined;
   const isAdmin = Boolean(roleDefinition?.verFinanzas && !roleDefinition.restringeToursAsignados);
-  const listOptions = { guiaId: guiaFilter, viewerRole: auth?.rol };
+  const listOptions = { guiaId: guiaFilter, viewerRole: roleDefinition ?? auth?.rol };
   const yearEndExclusive = new Date(now.getFullYear() + 1, 0, 1);
   const upcomingEndExclusive = addDays(plus30Days, 1);
 
@@ -369,15 +370,11 @@ export async function getDashboardMetrics(
   });
 
   // ── Inscripciones (para métricas 3 y 4) ───────────────────────────────────
-  // Solo para tours próximos (ocupación) — limitamos a 20 para no sobre-cargar
-  const upcomingForOcupacion = upcomingTours.slice(0, 20);
-  const ocupacionTours: OcupacionItem[] = await Promise.all(
-    upcomingForOcupacion.map(async (t) => {
-      const count = await resolveInscritosActivos(t);
-      const pct = t.cupoMaximo > 0 ? Math.round((count / t.cupoMaximo) * 100) : 0;
-      return { nombre: t.nombre.length > 22 ? t.nombre.slice(0, 22) + "…" : t.nombre, porcentaje: pct };
-    }),
-  );
+  // Reutiliza los conteos ya resueltos en upcomingRows (evita llamadas duplicadas).
+  const ocupacionTours: OcupacionItem[] = upcomingRows.slice(0, 20).map((row) => {
+    const pct = row.cupoMaximo > 0 ? Math.round((row.inscritosActivos / row.cupoMaximo) * 100) : 0;
+    return { nombre: row.nombre.length > 22 ? row.nombre.slice(0, 22) + "…" : row.nombre, porcentaje: pct };
+  });
 
   // Estado de pagos: agregamos sobre las inscripciones de tours en período.
   // Es información financiera, por lo que se reserva a administradores.

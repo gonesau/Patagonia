@@ -12,6 +12,14 @@
       "collectionGroup": "tours",
       "queryScope": "COLLECTION",
       "fields": [
+        { "fieldPath": "guiaIds", "arrayConfig": "CONTAINS" },
+        { "fieldPath": "fechaInicio", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "tours",
+      "queryScope": "COLLECTION",
+      "fields": [
         { "fieldPath": "recordatorio7dEnviado", "order": "ASCENDING" },
         { "fieldPath": "fechaInicio", "order": "ASCENDING" }
       ]
@@ -45,6 +53,14 @@
       "queryScope": "COLLECTION",
       "fields": [
         { "fieldPath": "nivelExperienciaId", "order": "ASCENDING" },
+        { "fieldPath": "creadoEn", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "vagos",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "activo", "order": "ASCENDING" },
         { "fieldPath": "creadoEn", "order": "DESCENDING" }
       ]
     },

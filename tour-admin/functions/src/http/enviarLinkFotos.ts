@@ -38,24 +38,20 @@ export const enviarLinkFotos = onCall(async (request) => {
     throw new HttpsError("failed-precondition", "La ocurrencia no tiene carpeta de Drive registrada.");
   }
   const driveFolderUrl = resolveShareableFolderUrl(tour);
-  let query = adminDb
-    .collection("tours")
-    .doc(tourId)
-    .collection("inscripciones")
-    .where("estado", "!=", "cancelado");
-
-  if (inscripcionIds.length > 0) {
-    query = query.where("__name__", "in", inscripcionIds);
-  }
-
-  const inscripciones = await query.get();
+  const inscripcionesCol = adminDb.collection("tours").doc(tourId).collection("inscripciones");
+  const inscripcionesData =
+    inscripcionIds.length > 0
+      ? (await Promise.all(inscripcionIds.map((id) => inscripcionesCol.doc(id).get())))
+          .filter((snap) => snap.exists && snap.data()?.estado !== "cancelado")
+          .map((snap) => snap.data()!)
+      : (await inscripcionesCol.where("estado", "!=", "cancelado").get()).docs.map((item) => item.data());
 
   const plantillas = await getPlantillasEmailConfig();
   const htmlExtra = plantillas.linkFotosCuerpoHtml ?? "";
 
-  const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
-  
+  const destinatarios = emailsDeInscripciones(inscripcionesData);
   const driveLinkHtml = buildDriveLinkHtml(driveFolderUrl);
+  const tourNombre = String(tour.nombre ?? "Tour");
 
   const htmlBody = [
     `<p>${sanitizeHtmlText(customMessage || DEFAULT_MESSAGE)}</p>`,
@@ -64,22 +60,28 @@ export const enviarLinkFotos = onCall(async (request) => {
   ]
     .filter(Boolean)
     .join("");
+  const enviados: string[] = [];
   for (const email of destinatarios) {
-    await sendEmail({
-      to: email,
-      subject: `Fotos del tour ${tour.nombre}`,
-      htmlBody,
-    });
+    try {
+      await sendEmail({
+        to: email,
+        subject: `Fotos del tour ${tourNombre}`,
+        htmlBody,
+      });
+      enviados.push(email);
+    } catch (error) {
+      logger.warn("enviarLinkFotos: fallo envío a destinatario", { uid, tourId, email, error });
+    }
   }
   await adminDb.collection("notificaciones").add({
     tourId,
     tipo: "link_fotos",
-    destinatarios,
-    omitidosSinEmail: inscripciones.size - destinatarios.length,
+    destinatarios: enviados,
+    omitidosSinEmail: inscripcionesData.length - destinatarios.length,
     estado: "enviada",
     enviadaEn: new Date(),
   });
 
-  logger.info("enviarLinkFotos ok", { uid, tourId, recipientCount: destinatarios.length });
+  logger.info("enviarLinkFotos ok", { uid, tourId, recipientCount: enviados.length });
   return { ok: true };
 });

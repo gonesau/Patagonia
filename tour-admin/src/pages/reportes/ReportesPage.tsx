@@ -41,7 +41,10 @@ export function ReportesPage() {
   const { canViewFinancial } = usePermissions();
   const [searchParams, setSearchParams] = useSearchParams();
   const [toursCatalog, setToursCatalog] = useState<TourOcurrencia[]>([]);
-  const [finanzasTourId, setFinanzasTourId] = useState<string>("");
+  const [selectedTourId, setSelectedTourId] = useState<string>("");
+  const tourParam = searchParams.get("tour");
+  const finanzasTourId =
+    selectedTourId || (tourParam && toursCatalog.some((t) => t.id === tourParam) ? tourParam : "");
   const [tourDetalle, setTourDetalle] = useState<TourOcurrencia | null>(null);
   const [inscripcionesFinanzas, setInscripcionesFinanzas] = useState<Inscripcion[]>([]);
   const [comprasFinanzas, setComprasFinanzas] = useState<Compra[]>([]);
@@ -59,8 +62,10 @@ export function ReportesPage() {
   useEffect(() => {
     const loadCatalog = async () => {
       try {
-        const list = await toursService.list();
-        setToursCatalog(list.sort((a, b) => new Date(b.fechaInicio).getTime() - new Date(a.fechaInicio).getTime()));
+        const page = await toursService.listPage({ pageSize: 200 });
+        setToursCatalog(
+          page.items.sort((a, b) => new Date(b.fechaInicio).getTime() - new Date(a.fechaInicio).getTime()),
+        );
       } catch (error) {
         setFinanzasError(toServiceErrorMessage(error));
       }
@@ -68,27 +73,26 @@ export function ReportesPage() {
     void loadCatalog();
   }, []);
 
-  useEffect(() => {
-    const fromUrl = searchParams.get("tour");
-    if (!fromUrl || toursCatalog.length === 0) {
-      return;
+  const handleFinanzasTourIdChange = (nextTourId: string) => {
+    setSelectedTourId(nextTourId);
+    if (tourParam) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("tour");
+      setSearchParams(next, { replace: true });
     }
-    if (!toursCatalog.some((t) => t.id === fromUrl)) {
-      return;
-    }
-    setFinanzasTourId(fromUrl);
-    const next = new URLSearchParams(searchParams);
-    next.delete("tour");
-    setSearchParams(next, { replace: true });
-  }, [toursCatalog, searchParams, setSearchParams]);
-
-  useEffect(() => {
-    if (!finanzasTourId) {
+    if (!nextTourId) {
       setTourDetalle(null);
       setInscripcionesFinanzas([]);
       setComprasFinanzas([]);
+      setFinanzasLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!finanzasTourId) {
       return;
     }
+    let cancelled = false;
     const load = async () => {
       setFinanzasLoading(true);
       setFinanzasError(null);
@@ -98,26 +102,36 @@ export function ReportesPage() {
           inscripcionesService.listByTour(finanzasTourId, { canViewFinancials: canViewFinancial }),
           comprasService.listByTour(finanzasTourId),
         ]);
+        if (cancelled) {
+          return;
+        }
         setTourDetalle(tour);
         setInscripcionesFinanzas(inscripcionesData);
         setComprasFinanzas(comprasData);
       } catch (error) {
-        setFinanzasError(toServiceErrorMessage(error));
+        if (!cancelled) {
+          setFinanzasError(toServiceErrorMessage(error));
+        }
       } finally {
-        setFinanzasLoading(false);
+        if (!cancelled) {
+          setFinanzasLoading(false);
+        }
       }
     };
     void load();
+    return () => {
+      cancelled = true;
+    };
   }, [finanzasTourId, canViewFinancial]);
 
   const finanzasMetrics = useMemo(() => {
-    if (!tourDetalle) {
+    if (!finanzasTourId || !tourDetalle) {
       return null;
     }
     const activas = inscripcionesFinanzas.filter((i) => i.estado !== "cancelado");
     const inscripcionesActivas = activas.length;
     const ingresosRecibidos = inscripcionesFinanzas.reduce((total, item) => total + item.montoPagado, 0);
-    const ingresosEsperados = tourDetalle.precioVenta * inscripcionesActivas;
+    const ingresosEsperados = activas.reduce((total, item) => total + (item.montoTotal ?? tourDetalle.precioVenta), 0);
     const costoCompras = comprasFinanzas.reduce((total, item) => total + item.monto, 0);
     const financial = calculateTourMargin(
       ingresosRecibidos,
@@ -157,7 +171,7 @@ export function ReportesPage() {
       montoPendiente,
       ...financial,
     };
-  }, [tourDetalle, inscripcionesFinanzas, comprasFinanzas]);
+  }, [finanzasTourId, tourDetalle, inscripcionesFinanzas, comprasFinanzas]);
 
   const totales = useMemo(() => {
     let ing = 0;
@@ -182,12 +196,11 @@ export function ReportesPage() {
         return;
       }
       const hastaExclusive = new Date(hasta.getTime() + 1);
-      const [tours, pagosPeriodo, devolucionesPeriodo, comprasAll, comprasGenerales] = await Promise.all([
+      const [tours, pagosPeriodo, devolucionesPeriodo, comprasPeriodo] = await Promise.all([
         toursService.listBetween(desde, hastaExclusive),
         pagosService.listBetweenFechas(desde, hasta),
         devolucionesService.listBetweenFechas(desde, hasta),
-        comprasService.listAll(),
-        comprasService.listGeneral(),
+        comprasService.listBetweenFechas(desde, hasta),
       ]);
       const filtered = tours.filter((tour) => !soloRealizados || tour.estado === "realizado");
       const pagosByTour = new Map<string, number>();
@@ -199,8 +212,10 @@ export function ReportesPage() {
         devolucionesByTour.set(devolucion.tourId, (devolucionesByTour.get(devolucion.tourId) ?? 0) + devolucion.monto);
       }
       const comprasByTour = new Map<string, number>();
-      for (const compra of comprasAll) {
+      let comprasGeneralesSum = 0;
+      for (const compra of comprasPeriodo) {
         if (!compra.tourId) {
+          comprasGeneralesSum += compra.monto;
           continue;
         }
         comprasByTour.set(compra.tourId, (comprasByTour.get(compra.tourId) ?? 0) + compra.monto);
@@ -224,7 +239,7 @@ export function ReportesPage() {
         ] as [string, string, string, string, string];
       });
       setRows(reportRows);
-      setComprasGeneralesTotal(comprasGenerales.reduce((total, item) => total + item.monto, 0));
+      setComprasGeneralesTotal(comprasGeneralesSum);
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     } finally {
@@ -273,11 +288,11 @@ export function ReportesPage() {
       <DetalleFinancieroTourSection
         toursCatalog={toursCatalog}
         finanzasTourId={finanzasTourId}
-        onFinanzasTourIdChange={setFinanzasTourId}
+        onFinanzasTourIdChange={handleFinanzasTourIdChange}
         finanzasError={finanzasError}
         finanzasLoading={finanzasLoading}
         finanzasMetrics={finanzasMetrics}
-        tourDetalle={tourDetalle}
+        tourDetalle={finanzasTourId ? tourDetalle : null}
       />
 
       <Card>

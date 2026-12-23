@@ -16,6 +16,7 @@ import {
 } from "firebase/firestore";
 import type { TourOcurrencia } from "@/types/tour.types";
 import type { UserRole } from "@/types/usuario.types";
+import type { Role } from "@/domain/roles";
 import { stripTourFinancials } from "@/auth/financialPrivacy";
 import { db } from "./firebase";
 import { timestampToDate } from "./firestoreMappers";
@@ -76,21 +77,23 @@ function isVisibleTour(item: TourOcurrencia): boolean {
   return (item.activo ?? true) === true && !item.eliminadoDefinitivamente;
 }
 
-function applyViewerPrivacy(tours: TourOcurrencia[], viewerRole?: UserRole): TourOcurrencia[] {
-  if (!viewerRole || viewerRole === "admin") {
+type ViewerRoleInput = UserRole | Role | null;
+
+function applyViewerPrivacy(tours: TourOcurrencia[], viewerRole?: ViewerRoleInput): TourOcurrencia[] {
+  if (viewerRole === undefined) {
     return tours;
   }
   return tours.map((tour) => stripTourFinancials(tour, viewerRole));
 }
 
 export const toursService = {
-  async getById(tourId: string, viewerRole?: UserRole): Promise<TourOcurrencia | null> {
+  async getById(tourId: string, viewerRole?: ViewerRoleInput): Promise<TourOcurrencia | null> {
     const snapshot = await getDoc(doc(db, "tours", tourId));
     if (!snapshot.exists()) {
       return null;
     }
     const tour = normalizeTour(snapshot.data() as Record<string, unknown>, snapshot.id);
-    if (!viewerRole || viewerRole === "admin") {
+    if (viewerRole === undefined) {
       return tour;
     }
     return stripTourFinancials(tour, viewerRole);
@@ -125,7 +128,7 @@ export const toursService = {
   async listBetween(
     start: Date,
     end: Date,
-    options: { guiaId?: string; viewerRole?: UserRole } = {},
+    options: { guiaId?: string; viewerRole?: ViewerRoleInput } = {},
   ): Promise<TourOcurrencia[]> {
     if (options.guiaId !== undefined) {
       const page = await this.listPage({ guiaId: options.guiaId, pageSize: 300, viewerRole: options.viewerRole });
@@ -150,7 +153,7 @@ export const toursService = {
     );
   },
 
-  async list(guiaId?: string, viewerRole?: UserRole): Promise<TourOcurrencia[]> {
+  async list(guiaId?: string, viewerRole?: ViewerRoleInput): Promise<TourOcurrencia[]> {
     if (guiaId !== undefined) {
       const page = await this.listPage({ guiaId, pageSize: 500, viewerRole });
       return page.items;
@@ -187,7 +190,7 @@ export const toursService = {
     await updateDoc(doc(db, "tours", tourId), { ...payload, actualizadoEn: serverTimestamp() });
   },
   async listPage(
-    options: PaginationParams & { guiaId?: string; viewerRole?: UserRole } = {},
+    options: PaginationParams & { guiaId?: string; viewerRole?: ViewerRoleInput } = {},
   ): Promise<PaginatedResult<TourOcurrencia>> {
     const pageSize = options.pageSize ?? DEFAULT_PAGE_SIZE;
     const { viewerRole } = options;
@@ -196,8 +199,8 @@ export const toursService = {
         return { items: [] };
       }
       const [byPrimary, byList] = await Promise.all([
-        getDocs(query(toursCollection, where("guiaId", "==", options.guiaId), limit(300))),
-        getDocs(query(toursCollection, where("guiaIds", "array-contains", options.guiaId), limit(300))),
+        getDocs(query(toursCollection, where("guiaId", "==", options.guiaId), orderBy("fechaInicio", "desc"), limit(300))),
+        getDocs(query(toursCollection, where("guiaIds", "array-contains", options.guiaId), orderBy("fechaInicio", "desc"), limit(300))),
       ]);
       const merged = new Map<string, TourOcurrencia>();
       for (const docSnap of byPrimary.docs) {

@@ -238,6 +238,21 @@ describe("seedDefaultRolesHandler", () => {
     writeSpy.mockRestore();
   });
 
+  it("writes audit entries using timestamp and string detalle", async () => {
+    await saveRoleHandler(buildRequest("editor", rolePayload({ id: "supervisor" })));
+    const auditPaths = fakeAdminDb.listPaths("auditoria");
+    expect(auditPaths.length).toBeGreaterThan(0);
+    const entry = fakeAdminDb.read(auditPaths[0]);
+    expect(entry).toHaveProperty("timestamp");
+    expect(typeof entry?.detalle).toBe("string");
+  });
+
+  it("rejects a non-admin running seedDefaultRoles", async () => {
+    await expect(seedDefaultRolesHandler(buildRequest("editor", {}))).rejects.toMatchObject({
+      code: "permission-denied",
+    });
+  });
+
   it("does nothing when all default roles already exist", async () => {
     await seedDefaultRolesHandler(buildRequest("admin", {}));
     await expect(seedDefaultRolesHandler(buildRequest("admin", {}))).resolves.toEqual({ created: 0, updated: 0 });

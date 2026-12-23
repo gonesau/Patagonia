@@ -244,6 +244,9 @@ export function useToursPageState(profile: UsuarioSistema | null): UseToursPageS
     if (anticipo > payload.montoTotal) {
       return submitFailure("El anticipo no puede ser mayor al monto acordado.");
     }
+    if (anticipo > 0 && !canViewFinancial) {
+      return submitFailure("Tu rol no tiene permisos financieros para registrar un pago inicial.");
+    }
     if (anticipo > 0 && !payload.pagoInicial?.metodoPagoId) {
       return submitFailure("Seleccioná un método de pago para el anticipo.");
     }

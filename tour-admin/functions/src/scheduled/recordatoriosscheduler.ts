@@ -5,6 +5,7 @@ import { adminDb } from "../shared/firebaseAdmin";
 import { sendEmail } from "../shared/emailService";
 import { emailsDeInscripciones } from "../shared/emailRecipients";
 import { getPlantillasEmailConfig } from "../shared/configEmailTemplates";
+import { sanitizeHtmlText } from "../shared/htmlEscape";
 
 export const recordatoriosscheduler = onSchedule(
   { schedule: "0 8 * * *", timeZone: "America/El_Salvador" },
@@ -14,8 +15,9 @@ export const recordatoriosscheduler = onSchedule(
     const checkAndSend = async (daysAhead: number, field: "recordatorio7dEnviado" | "recordatorio1dEnviado") => {
       const start = new Date(now);
       start.setDate(start.getDate() + daysAhead);
+      start.setHours(0, 0, 0, 0);
       const end = new Date(start);
-      end.setHours(end.getHours() + 1);
+      end.setHours(23, 59, 59, 999);
       const toursSnapshot = await adminDb
         .collection("tours")
         .where("fechaInicio", ">=", Timestamp.fromDate(start))
@@ -25,7 +27,7 @@ export const recordatoriosscheduler = onSchedule(
 
       for (const tourDoc of toursSnapshot.docs) {
         const tour = tourDoc.data();
-        if (tour.estado !== "publicado") {
+        if (tour.cancelado === true || tour.activo === false || tour.eliminadoDefinitivamente === true) {
           continue;
         }
         if (tour.recordatoriosAutomaticosHabilitados === false) {
@@ -41,16 +43,33 @@ export const recordatoriosscheduler = onSchedule(
           field === "recordatorio7dEnviado"
             ? plantillasConfig.recordatorio7dCuerpoHtml
             : plantillasConfig.recordatorio1dCuerpoHtml;
-        const baseHtml = `<p>Recordatorio de salida para ${tour.nombre}. Punto de encuentro: ${tour.puntoEncuentro ?? "Por confirmar"}</p>`;
+        const tourNombre = String(tour.nombre ?? "Tour");
+        const puntoEncuentro = String(tour.puntoEncuentro ?? "Por confirmar");
+        const baseHtml = `<p>Recordatorio de salida para ${sanitizeHtmlText(tourNombre)}. Punto de encuentro: ${sanitizeHtmlText(puntoEncuentro)}</p>`;
         const htmlBody = [baseHtml, plantillaExtra ?? ""].filter(Boolean).join("");
+        const enviados: string[] = [];
         for (const email of emailsDeInscripciones(inscripciones.docs.map((item) => item.data()))) {
-          await sendEmail({
-            to: email,
-            subject: `Recordatorio de tour - ${tour.nombre}`,
-            htmlBody,
-          });
+          try {
+            await sendEmail({
+              to: email,
+              subject: `Recordatorio de tour - ${tourNombre}`,
+              htmlBody,
+            });
+            enviados.push(email);
+          } catch (error) {
+            logger.warn("Fallo envío de recordatorio programado", { tourId: tourDoc.id, field, email, error });
+          }
         }
         await tourDoc.ref.update({ [field]: true });
+        if (enviados.length > 0) {
+          await adminDb.collection("notificaciones").add({
+            tourId: tourDoc.id,
+            tipo: field === "recordatorio7dEnviado" ? "recordatorio_7d" : "recordatorio_1d",
+            destinatarios: enviados,
+            estado: "enviada",
+            enviadaEn: new Date(),
+          });
+        }
       }
     };
 

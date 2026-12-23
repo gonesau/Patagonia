@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   getDocs,
+  limit,
   orderBy,
   query,
   serverTimestamp,
@@ -127,7 +128,7 @@ export const terrenosService = {
     });
   },
   async seedDefaults(): Promise<number> {
-    const existing = await getDocs(query(terrenosCollection));
+    const existing = await getDocs(query(terrenosCollection, limit(1)));
     if (!existing.empty) {
       return 0;
     }

@@ -57,9 +57,9 @@ const EMPTY_METRICS: DashboardMetrics = {
 };
 
 export function DashboardPage() {
-  const { profile } = useAuth();
+  const { profile, roleDefinition } = useAuth();
   const [period, setPeriod] = useState<PeriodFilter>("year");
-  const dashboardQuery = useDashboardQuery(profile, period);
+  const dashboardQuery = useDashboardQuery(profile, period, roleDefinition);
   const metrics: DashboardMetrics = dashboardQuery.data ?? EMPTY_METRICS;
   const loading = dashboardQuery.isLoading || (dashboardQuery.isFetching && !dashboardQuery.data);
   const errorMessage = dashboardQuery.error ? toServiceErrorMessage(dashboardQuery.error) : null;

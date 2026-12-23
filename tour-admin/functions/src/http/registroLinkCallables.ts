@@ -11,10 +11,19 @@ import {
 } from "../registro/registroLinkCore.js";
 import type { DatosAltaPublica, DecisionRegistro } from "../domain/registroIdentidad.js";
 import { aHttpsError, exigirRateLimit, exigirRateLimitPorLink } from "./registroLinkHttp.js";
-import { assertActiveUserWithPermission } from "../shared/authorization.js";
+import { assertActiveUserWithPermission, assertTourScope } from "../shared/authorization.js";
 import { readRequiredTourId, readPayload } from "../shared/callableInput.js";
 
 const publico = { invoker: "public" as const };
+const MAX_TOKEN_LENGTH = 128;
+
+function readSafeToken(value: unknown): string {
+  const token = typeof value === "string" ? value.trim() : "";
+  if (!token || token.length > MAX_TOKEN_LENGTH || token.includes("/")) {
+    throw new HttpsError("invalid-argument", "token es obligatorio.");
+  }
+  return token;
+}
 
 export const crearLinkRegistroCallable = onCall(async (request) => {
   const payload = readPayload(request.data);
@@ -52,19 +61,17 @@ export const listarLinksRegistro = onCall(async (request) => {
 
 export const revocarLinkRegistro = onCall(async (request) => {
   const payload = readPayload(request.data);
-  const token = typeof payload.token === "string" ? payload.token.trim() : "";
-  if (!token) {
-    throw new HttpsError("invalid-argument", "token es obligatorio.");
-  }
-  
+  const token = readSafeToken(payload.token);
+  const caller = await assertActiveUserWithPermission(request, "tours", "update");
+
   const link = await firestoreRegistroRepositorio.obtenerLink(token);
   if (!link) {
     throw new HttpsError("not-found", "Link no encontrado.");
   }
-  
+
   const tourId = link.tourId;
-  const caller = await assertActiveUserWithPermission(request, "tours", "update", { tourId });
-  
+  await assertTourScope(caller, tourId);
+
   if (link.estado !== "pendiente") {
     throw new HttpsError("failed-precondition", "Solo se puede revocar un link pendiente.");
   }
@@ -74,10 +81,7 @@ export const revocarLinkRegistro = onCall(async (request) => {
 });
 
 export const consultarLinkRegistroCallable = onCall(publico, async (request) => {
-  const token = typeof request.data?.token === "string" ? request.data.token : "";
-  if (!token) {
-    throw new HttpsError("invalid-argument", "token es obligatorio.");
-  }
+  const token = readSafeToken(request.data?.token);
   await exigirRateLimit(request, "consultar");
   try {
     return await consultarLinkRegistro({
@@ -91,11 +95,11 @@ export const consultarLinkRegistroCallable = onCall(publico, async (request) => 
 });
 
 export const resolverIdentidadRegistroCallable = onCall(publico, async (request) => {
-  const token = typeof request.data?.token === "string" ? request.data.token : "";
+  const token = readSafeToken(request.data?.token);
   const identificador = typeof request.data?.identificador === "string" ? request.data.identificador : "";
   const identificadorSecundario =
     typeof request.data?.identificadorSecundario === "string" ? request.data.identificadorSecundario : undefined;
-  if (!token || !identificador) {
+  if (!identificador) {
     throw new HttpsError("invalid-argument", "token e identificador son obligatorios.");
   }
   await exigirRateLimit(request, "resolver");
@@ -113,12 +117,12 @@ export const resolverIdentidadRegistroCallable = onCall(publico, async (request)
 });
 
 export const completarRegistroLinkCallable = onCall(publico, async (request) => {
-  const token = typeof request.data?.token === "string" ? request.data.token : "";
+  const token = readSafeToken(request.data?.token);
   const identificador = typeof request.data?.identificador === "string" ? request.data.identificador : "";
   const identificadorSecundario =
     typeof request.data?.identificadorSecundario === "string" ? request.data.identificadorSecundario : undefined;
   const decision: DecisionRegistro = request.data?.decision === "enlazar" ? "enlazar" : "crear";
-  if (!token || !identificador) {
+  if (!identificador) {
     throw new HttpsError("invalid-argument", "token e identificador son obligatorios.");
   }
   await exigirRateLimitDeCompletar(request, decision, token);
@@ -148,10 +152,7 @@ export const completarRegistroLinkCallable = onCall(publico, async (request) => 
 });
 
 export const registrarPreferenciaPagoCallable = onCall(publico, async (request) => {
-  const token = typeof request.data?.token === "string" ? request.data.token : "";
-  if (!token) {
-    throw new HttpsError("invalid-argument", "token es obligatorio.");
-  }
+  const token = readSafeToken(request.data?.token);
   await exigirRateLimit(request, "preferencia");
   try {
     await registrarPreferenciaPago({

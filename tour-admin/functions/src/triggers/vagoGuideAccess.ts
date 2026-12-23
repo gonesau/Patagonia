@@ -35,8 +35,13 @@ function tourIdFromInscripcionPath(inscripcionPath: string): string | null {
   return isInscripcionPath ? segments[1] : null;
 }
 
-async function loadGuideIdsOfTours(tourIds: string[]): Promise<string[]> {
-  const tourSnapshots = await Promise.all(tourIds.map((tourId) => adminDb.collection("tours").doc(tourId).get()));
+async function loadGuideIdsOfTours(
+  tx: FirebaseFirestore.Transaction,
+  tourIds: string[],
+): Promise<string[]> {
+  const tourSnapshots = await Promise.all(
+    tourIds.map((tourId) => tx.get(adminDb.collection("tours").doc(tourId))),
+  );
   const guideIds = new Set<string>();
   for (const tourSnapshot of tourSnapshots) {
     collectTourGuideIds(tourSnapshot.data() as DocumentRecord | undefined).forEach((guideId) => guideIds.add(guideId));
@@ -44,8 +49,11 @@ async function loadGuideIdsOfTours(tourIds: string[]): Promise<string[]> {
   return [...guideIds].sort();
 }
 
-async function loadActiveTourIdsOfVago(vagoId: string): Promise<string[]> {
-  const snapshot = await adminDb.collectionGroup("inscripciones").where("vagoId", "==", vagoId).get();
+async function loadActiveTourIdsOfVago(
+  tx: FirebaseFirestore.Transaction,
+  vagoId: string,
+): Promise<string[]> {
+  const snapshot = await tx.get(adminDb.collectionGroup("inscripciones").where("vagoId", "==", vagoId));
   const tourIds = new Set<string>();
   for (const inscripcion of snapshot.docs) {
     const tourId = tourIdFromInscripcionPath(inscripcion.ref.path);
@@ -58,21 +66,27 @@ async function loadActiveTourIdsOfVago(vagoId: string): Promise<string[]> {
 
 /**
  * Recalculates vagos.guiaIdsConAcceso from the source of truth (active inscripciones and
- * the guides of their tours). Idempotent, so retries and concurrent events converge.
+ * the guides of their tours) inside a transaction so concurrent triggers converge.
  */
 export async function syncVagoGuideAccess(vagoId: string): Promise<void> {
   const vagoRef = adminDb.collection("vagos").doc(vagoId);
-  const vagoSnapshot = await vagoRef.get();
-  if (!vagoSnapshot.exists) {
-    return;
+  const updatedCount = await adminDb.runTransaction(async (tx) => {
+    const vagoSnapshot = await tx.get(vagoRef);
+    if (!vagoSnapshot.exists) {
+      return null;
+    }
+    const activeTourIds = await loadActiveTourIdsOfVago(tx, vagoId);
+    const expectedGuideIds = await loadGuideIdsOfTours(tx, activeTourIds);
+    const currentGuideIds = readStringList((vagoSnapshot.data() as DocumentRecord | undefined)?.guiaIdsConAcceso).sort();
+    if (haveSameGuideIds(currentGuideIds, expectedGuideIds)) {
+      return null;
+    }
+    tx.update(vagoRef, { guiaIdsConAcceso: expectedGuideIds });
+    return expectedGuideIds.length;
+  });
+  if (updatedCount !== null) {
+    logger.info("guiaIdsConAcceso actualizado", { vagoId, guideCount: updatedCount });
   }
-  const expectedGuideIds = await loadGuideIdsOfTours(await loadActiveTourIdsOfVago(vagoId));
-  const currentGuideIds = readStringList((vagoSnapshot.data() as DocumentRecord | undefined)?.guiaIdsConAcceso).sort();
-  if (haveSameGuideIds(currentGuideIds, expectedGuideIds)) {
-    return;
-  }
-  await vagoRef.update({ guiaIdsConAcceso: expectedGuideIds });
-  logger.info("guiaIdsConAcceso actualizado", { vagoId, guideCount: expectedGuideIds.length });
 }
 
 export async function syncVagosGuideAccess(vagoIds: string[]): Promise<void> {

@@ -192,10 +192,26 @@ service cloud.firestore {
         && changedUserFields().hasOnly(['ultimoAcceso', 'actualizadoEn']);
     }
 
+    function canAssignTargetRole() {
+      return !('rol' in changedUserFields())
+        || (
+          request.resource.data.rol is string
+          && exists(/databases/$(database)/documents/roles/$(request.resource.data.rol))
+          && get(/databases/$(database)/documents/roles/$(request.resource.data.rol)).data.activo != false
+          && (
+            get(/databases/$(database)/documents/roles/$(request.resource.data.rol)).data.get('verFinanzas', false) != true
+            || hasFinanceAccess()
+          )
+        );
+    }
+
     function canManageOtherUserDoc(userId) {
       return hasPerm('usuarios', 'update')
+        && unrestrictedRole()
         && request.auth.uid != userId
         && canEditUserFields()
+        && (!touchesPermanentDeleteMarkers() || hasPerm('usuarios', 'delete'))
+        && canAssignTargetRole()
         && (!touchesAdminAccount() || isCallerAdminRole());
     }
 
@@ -246,10 +262,10 @@ service cloud.firestore {
       }
 
       match /compras/{compraId} {
-        allow read: if hasPerm('compras', 'view');
-        allow create: if hasPerm('compras', 'create');
-        allow update: if hasPerm('compras', 'update');
-        allow delete: if hasPerm('compras', 'delete');
+        allow read: if hasPerm('compras', 'view') && hasFinanceAccess() && unrestrictedRole();
+        allow create: if hasPerm('compras', 'create') && hasFinanceAccess() && unrestrictedRole();
+        allow update: if canUpdateRecord('compras') && hasFinanceAccess() && unrestrictedRole();
+        allow delete: if hasPerm('compras', 'delete') && hasFinanceAccess() && unrestrictedRole();
       }
     }
 
@@ -268,7 +284,7 @@ service cloud.firestore {
       match /documentos/{docId} {
         allow read: if hasPerm('guias', 'view') || (isGuia() && userGuiaId() == guiaId);
         allow create: if hasPerm('guias', 'create');
-        allow update: if hasPerm('guias', 'update');
+        allow update: if canUpdateRecord('guias');
         allow delete: if hasPerm('guias', 'delete');
       }
     }
@@ -283,24 +299,32 @@ service cloud.firestore {
     }
 
     match /compras/{compraId} {
-      allow read: if hasPerm('compras', 'view');
-      allow create: if hasPerm('compras', 'create');
-      allow update: if hasPerm('compras', 'update');
-      allow delete: if hasPerm('compras', 'delete');
+      allow read: if hasPerm('compras', 'view') && hasFinanceAccess() && unrestrictedRole();
+      allow create: if hasPerm('compras', 'create') && hasFinanceAccess() && unrestrictedRole();
+      allow update: if canUpdateRecord('compras') && hasFinanceAccess() && unrestrictedRole();
+      allow delete: if hasPerm('compras', 'delete') && hasFinanceAccess() && unrestrictedRole();
     }
 
     match /pagos/{pagoId} {
-      allow read: if hasPerm('tours', 'view') && hasFinanceAccess();
-      allow create: if hasPerm('tours', 'update') && hasFinanceAccess();
-      allow update: if hasPerm('tours', 'update') && hasFinanceAccess();
-      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess();
+      allow read: if hasPerm('tours', 'view') && hasFinanceAccess() && canAccessTourId(resource.data.get('tourId', null));
+      allow create: if hasPerm('tours', 'update') && hasFinanceAccess() && unrestrictedRole();
+      allow update: if canUpdateRecord('tours')
+        && hasFinanceAccess()
+        && unrestrictedRole()
+        && request.resource.data.get('tourId', null) == resource.data.get('tourId', null)
+        && request.resource.data.get('inscripcionId', null) == resource.data.get('inscripcionId', null);
+      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess() && unrestrictedRole();
     }
 
     match /devoluciones/{devolucionId} {
-      allow read: if hasPerm('tours', 'view') && hasFinanceAccess();
-      allow create: if hasPerm('tours', 'update') && hasFinanceAccess();
-      allow update: if hasPerm('tours', 'update') && hasFinanceAccess();
-      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess();
+      allow read: if hasPerm('tours', 'view') && hasFinanceAccess() && canAccessTourId(resource.data.get('tourId', null));
+      allow create: if hasPerm('tours', 'update') && hasFinanceAccess() && unrestrictedRole();
+      allow update: if canUpdateRecord('tours')
+        && hasFinanceAccess()
+        && unrestrictedRole()
+        && request.resource.data.get('tourId', null) == resource.data.get('tourId', null)
+        && request.resource.data.get('inscripcionId', null) == resource.data.get('inscripcionId', null);
+      allow delete: if hasPerm('tours', 'delete') && hasFinanceAccess() && unrestrictedRole();
     }
 
     match /usuarios_sistema/{userId} {
@@ -361,16 +385,16 @@ service cloud.firestore {
 
     match /cuentasBancarias/{itemId} {
       allow read: if isActiveUser();
-      allow create: if hasPerm('administracion', 'create');
-      allow update: if hasPerm('administracion', 'update');
-      allow delete: if hasPerm('administracion', 'delete');
+      allow create: if hasPerm('administracion', 'create') && unrestrictedRole();
+      allow update: if canUpdateRecord('administracion') && unrestrictedRole();
+      allow delete: if hasPerm('administracion', 'delete') && unrestrictedRole();
     }
 
     match /configuracion_pagos/{docId} {
       allow read: if isActiveUser();
-      allow create: if hasPerm('administracion', 'create');
-      allow update: if hasPerm('administracion', 'update');
-      allow delete: if hasPerm('administracion', 'delete');
+      allow create: if hasPerm('administracion', 'create') && unrestrictedRole();
+      allow update: if canUpdateRecord('administracion') && unrestrictedRole();
+      allow delete: if hasPerm('administracion', 'delete') && unrestrictedRole();
     }
 
     // Append-only log: written by the client only to create entries; the Admin SDK
@@ -383,9 +407,9 @@ service cloud.firestore {
 
     match /configuracion/{docId} {
       allow read: if hasPerm('configuracion', 'view');
-      allow create: if hasPerm('configuracion', 'create');
-      allow update: if hasPerm('configuracion', 'update');
-      allow delete: if hasPerm('configuracion', 'delete');
+      allow create: if hasPerm('configuracion', 'create') && unrestrictedRole();
+      allow update: if canUpdateRecord('configuracion') && unrestrictedRole();
+      allow delete: if hasPerm('configuracion', 'delete') && unrestrictedRole();
     }
 
     match /registro_links/{linkId} {

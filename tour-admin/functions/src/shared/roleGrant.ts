@@ -46,6 +46,9 @@ export function assertRoleWithinCallerGrant(caller: RoleHolder, target: RoleReco
   if (isAdminRoleId(target.id)) {
     assertCallerIsAdmin(caller);
   }
+  if (caller.role.restringeToursAsignados && !target.restringeToursAsignados) {
+    throw new HttpsError("permission-denied", GRANT_DENIED_MESSAGE);
+  }
   assertPermissionsWithinCallerGrant(caller.role, target.permisos);
   assertFinanceWithinCallerGrant(caller.role, target.verFinanzas);
 }

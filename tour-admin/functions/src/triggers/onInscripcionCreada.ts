@@ -74,15 +74,45 @@ export const onInscripcionCreada = onDocumentCreated(
       return;
     }
     const plantillas = await getPlantillasEmailConfig();
+    const tourNombre = typeof tour.nombre === "string" && tour.nombre.trim() ? tour.nombre : "Tour";
+    const puntoEncuentro =
+      typeof tour.puntoEncuentro === "string" && tour.puntoEncuentro.trim() ? tour.puntoEncuentro : "Por confirmar";
     const vagoNombreSafe = sanitizeHtmlText(typeof data.vagoNombre === "string" ? data.vagoNombre : "");
-    const tourNombreSafe = sanitizeHtmlText(typeof tour.nombre === "string" ? tour.nombre : "Tour");
-    const puntoEncuentroSafe = sanitizeHtmlText(typeof tour.puntoEncuentro === "string" ? tour.puntoEncuentro : "Por confirmar");
+    const tourNombreSafe = sanitizeHtmlText(tourNombre);
+    const puntoEncuentroSafe = sanitizeHtmlText(puntoEncuentro);
     const guiaNombreSafe = sanitizeHtmlText(guiaNombre);
     const queLlevarSafe = queLlevar ? sanitizeHtmlText(queLlevar) : "";
-    
+    const startDate = tour.fechaInicio.toDate();
+    const endDate = typeof tour.fechaFin?.toDate === "function" ? tour.fechaFin.toDate() : startDate;
+
+    const notifRef = adminDb
+      .collection("notificaciones")
+      .doc(`confirmacion_${event.params.tourId}_${event.params.inscripcionId}`);
+    const claimed = await adminDb.runTransaction(async (tx) => {
+      const existing = await tx.get(notifRef);
+      if (existing.exists) {
+        return false;
+      }
+      tx.set(notifRef, {
+        tourId: event.params.tourId,
+        tipo: "confirmacion",
+        destinatarios: [correo],
+        estado: "enviando",
+        enviadaEn: new Date(),
+      });
+      return true;
+    });
+    if (!claimed) {
+      logger.info("onInscripcionCreada ya procesado; se omite envío duplicado", {
+        tourId: event.params.tourId,
+        inscripcionId: event.params.inscripcionId,
+      });
+      return;
+    }
+
     const htmlParts = [
       `<p>Hola ${vagoNombreSafe}, tu inscripción está registrada para <strong>${tourNombreSafe}</strong>.</p>`,
-      `<p><strong>Fecha y hora:</strong> ${tour.fechaInicio.toDate().toLocaleString("es-SV")}</p>`,
+      `<p><strong>Fecha y hora:</strong> ${startDate.toLocaleString("es-SV")}</p>`,
       `<p><strong>Punto de encuentro:</strong> ${puntoEncuentroSafe}</p>`,
       `<p><strong>Guía:</strong> ${guiaNombreSafe}</p>`,
       queLlevarSafe ? `<p><strong>Qué llevar:</strong> ${queLlevarSafe}</p>` : "",
@@ -93,29 +123,28 @@ export const onInscripcionCreada = onDocumentCreated(
       plantillas.confirmacionCuerpoHtml ?? "",
     ].filter(Boolean);
 
-    const calendarDescription = [descripcionTour, queLlevarSafe ? `Qué llevar: ${queLlevarSafe}` : ""]
+    const calendarDescription = [descripcionTour, queLlevar ? `Qué llevar: ${queLlevar}` : ""]
       .filter(Boolean)
       .join("\n\n");
 
-    await sendEmail({
-      to: correo,
-      subject: `Confirmación de inscripción - ${tourNombreSafe}`,
-      htmlBody: htmlParts.join(""),
-      calendar: {
-        title: sanitizeHtmlText(typeof tour.nombre === "string" ? tour.nombre : "Tour"),
-        description: calendarDescription || "Tour Patagonia",
-        location: puntoEncuentroSafe,
-        start: tour.fechaInicio.toDate(),
-        end: tour.fechaFin.toDate(),
-      },
-    });
-    await adminDb.collection("notificaciones").add({
-      tourId: event.params.tourId,
-      tipo: "confirmacion",
-      destinatarios: [correo],
-      estado: "enviada",
-      enviadaEn: new Date(),
-    });
+    try {
+      await sendEmail({
+        to: correo,
+        subject: `Confirmación de inscripción - ${tourNombre}`,
+        htmlBody: htmlParts.join(""),
+        calendar: {
+          title: tourNombre,
+          description: calendarDescription || "Tour Patagonia",
+          location: puntoEncuentro,
+          start: startDate,
+          end: endDate,
+        },
+      });
+      await notifRef.update({ estado: "enviada", enviadaEn: new Date() });
+    } catch (error) {
+      await notifRef.delete().catch(() => undefined);
+      throw error;
+    }
 
     logger.info("Trigger onInscripcionCreada ejecutado", {
       tourId: event.params.tourId,

@@ -15,18 +15,23 @@ function isInscripcionActiva(data: InscripcionData): boolean {
 
 async function refreshInscritosActivos(tourId: string): Promise<void> {
   const tourRef = adminDb.collection("tours").doc(tourId);
-  const inscritosSnap = await tourRef.collection("inscripciones").get();
-  const inscritosActivos = inscritosSnap.docs.filter((docSnap) => isInscripcionActiva(docSnap.data())).length;
-
-  await tourRef.set(
-    {
-      inscritosActivos,
+  const inscritosActivos = await adminDb.runTransaction(async (tx) => {
+    const tourSnap = await tx.get(tourRef);
+    if (!tourSnap.exists) {
+      return null;
+    }
+    const inscritosSnap = await tx.get(tourRef.collection("inscripciones"));
+    const count = inscritosSnap.docs.filter((docSnap) => isInscripcionActiva(docSnap.data())).length;
+    tx.update(tourRef, {
+      inscritosActivos: count,
       actualizadoEn: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  );
+    });
+    return count;
+  });
 
-  logger.info("inscritosActivos actualizado", { tourId, inscritosActivos });
+  if (inscritosActivos !== null) {
+    logger.info("inscritosActivos actualizado", { tourId, inscritosActivos });
+  }
 }
 
 function collectVagoIdsToSync(before: InscripcionData, after: InscripcionData): string[] {

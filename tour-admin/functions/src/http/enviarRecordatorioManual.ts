@@ -29,35 +29,39 @@ export const enviarRecordatorioManual = onCall(async (request) => {
   if (!tour) {
     throw new HttpsError("not-found", "No se encontró la ocurrencia.");
   }
-  let query = adminDb
-    .collection("tours")
-    .doc(tourId)
-    .collection("inscripciones")
-    .where("estado", "!=", "cancelado");
+  const inscripcionesCol = adminDb.collection("tours").doc(tourId).collection("inscripciones");
+  const inscripcionesData =
+    inscripcionIds.length > 0
+      ? (await Promise.all(inscripcionIds.map((id) => inscripcionesCol.doc(id).get())))
+          .filter((snap) => snap.exists && snap.data()?.estado !== "cancelado")
+          .map((snap) => snap.data()!)
+      : (await inscripcionesCol.where("estado", "!=", "cancelado").get()).docs.map((item) => item.data());
 
-  if (inscripcionIds.length > 0) {
-    query = query.where("__name__", "in", inscripcionIds);
-  }
-
-  const inscripciones = await query.get();
-  const destinatarios = emailsDeInscripciones(inscripciones.docs.map((item) => item.data()));
+  const destinatarios = emailsDeInscripciones(inscripcionesData);
+  const tourNombre = String(tour.nombre ?? "Tour");
   const htmlBody = `<p>${sanitizeHtmlText(customMessage)}</p>`;
+  const enviados: string[] = [];
   for (const email of destinatarios) {
-    await sendEmail({
-      to: email,
-      subject: `Recordatorio manual - ${tour.nombre}`,
-      htmlBody,
-    });
+    try {
+      await sendEmail({
+        to: email,
+        subject: `Recordatorio manual - ${tourNombre}`,
+        htmlBody,
+      });
+      enviados.push(email);
+    } catch (error) {
+      logger.warn("enviarRecordatorioManual: fallo envío a destinatario", { uid, tourId, email, error });
+    }
   }
   await adminDb.collection("notificaciones").add({
     tourId,
     tipo: "manual",
-    destinatarios,
-    omitidosSinEmail: inscripciones.size - destinatarios.length,
+    destinatarios: enviados,
+    omitidosSinEmail: inscripcionesData.length - destinatarios.length,
     estado: "enviada",
     enviadaEn: new Date(),
   });
 
-  logger.info("enviarRecordatorioManual ok", { uid, tourId, recipientCount: destinatarios.length });
+  logger.info("enviarRecordatorioManual ok", { uid, tourId, recipientCount: enviados.length });
   return { ok: true };
 });

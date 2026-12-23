@@ -13,10 +13,6 @@ function validateHttpsUrl(url: string): boolean {
   }
 }
 
-export function escaparHtml(valor: string): string {
-  return sanitizeHtmlText(valor);
-}
-
 function bloqueTarjeta(link: string): string {
   if (!validateHttpsUrl(link)) {
     return "";

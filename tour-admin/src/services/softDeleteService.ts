@@ -2,7 +2,7 @@ import {
   collection,
   doc,
   getDocs,
-  orderBy,
+  limit,
   query,
   serverTimestamp,
   updateDoc,
@@ -157,16 +157,16 @@ export const softDeleteService = {
   async listInactive(collectionName: SoftDeletableCollection): Promise<InactiveRecord[]> {
     const activeField = getActiveField(collectionName);
     const collectionRef = collection(db, collectionName);
-    const snapshot = await getDocs(
-      query(collectionRef, where(activeField, "==", false), orderBy("actualizadoEn", "desc")),
-    ).catch(async () => {
-      // Algunas colecciones no tienen `actualizadoEn`. Fallback sin orden.
-      return getDocs(query(collectionRef, where(activeField, "==", false)));
-    });
+    const snapshot = await getDocs(query(collectionRef, where(activeField, "==", false), limit(200)));
     return snapshot.docs
       .map((docSnap) =>
         buildInactiveRecord(docSnap.id, docSnap.data() as Record<string, unknown>, activeField),
       )
-      .filter((record) => !record.raw.eliminadoDefinitivamente);
+      .filter((record) => !record.raw.eliminadoDefinitivamente)
+      .sort((left, right) => {
+        const leftDate = left.eliminadoEn ?? (left.raw.actualizadoEn instanceof Date ? left.raw.actualizadoEn : undefined);
+        const rightDate = right.eliminadoEn ?? (right.raw.actualizadoEn instanceof Date ? right.raw.actualizadoEn : undefined);
+        return (rightDate?.getTime() ?? 0) - (leftDate?.getTime() ?? 0);
+      });
   },
 };

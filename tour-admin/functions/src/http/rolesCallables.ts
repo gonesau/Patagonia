@@ -70,7 +70,8 @@ function assertScopeRestrictionNotRemoved(
   requestedRestriction: boolean,
 ): void {
   const isRemovingRestriction = existing?.restringeToursAsignados === true && !requestedRestriction;
-  if (isRemovingRestriction) {
+  const isRestrictedCreatingUnrestricted = caller.role.restringeToursAsignados && !requestedRestriction;
+  if (isRemovingRestriction || isRestrictedCreatingUnrestricted) {
     assertCallerIsAdmin(caller);
   }
 }
@@ -105,14 +106,20 @@ function ensureAdminLockoutProtection(
 
 async function writeAudit(input: {
   usuarioId: string;
+  usuarioEmail: string;
   accion: string;
   entidad: string;
   entidadId: string;
   detalle: Record<string, unknown>;
 }): Promise<void> {
   await adminDb.collection("auditoria").add({
-    ...input,
-    creadoEn: FieldValue.serverTimestamp(),
+    usuarioId: input.usuarioId,
+    usuarioEmail: input.usuarioEmail,
+    accion: input.accion,
+    entidad: input.entidad,
+    entidadId: input.entidadId,
+    detalle: JSON.stringify(input.detalle),
+    timestamp: FieldValue.serverTimestamp(),
   });
 }
 
@@ -181,6 +188,7 @@ export async function saveRoleHandler(request: CallableRequest): Promise<{ id: s
   await adminDb.collection("roles").doc(roleId).set(doc, { merge: true });
   await writeAudit({
     usuarioId: uid,
+    usuarioEmail: String(request.auth?.token.email ?? ""),
     accion: isCreate ? "role.create" : "role.update",
     entidad: "roles",
     entidadId: roleId,
@@ -193,31 +201,39 @@ export async function saveRoleHandler(request: CallableRequest): Promise<{ id: s
 export const saveRole = onCall(saveRoleHandler);
 
 export const deleteRole = onCall(async (request) => {
-  const { uid } = await assertActiveUserWithPermission(request, "roles", "delete");
+  const caller = await assertActiveUserWithPermission(request, "roles", "delete");
+  const { uid } = caller;
   const roleId = typeof request.data?.id === "string" ? request.data.id.trim() : "";
-  if (!roleId) {
-    throw new HttpsError("invalid-argument", "id es obligatorio.");
+  if (!ROLE_ID_PATTERN.test(roleId)) {
+    throw new HttpsError("invalid-argument", "Id de rol inválido.");
   }
+  assertNotEditingOwnRole(caller.roleId, roleId);
 
-  const roleSnap = await adminDb.collection("roles").doc(roleId).get();
-  if (!roleSnap.exists) {
-    throw new HttpsError("not-found", "El rol no existe.");
-  }
-  if (roleSnap.data()?.esSistema) {
-    throw new HttpsError("failed-precondition", "No se pueden eliminar roles de sistema.");
-  }
+  const roleRef = adminDb.collection("roles").doc(roleId);
+  await adminDb.runTransaction(async (tx) => {
+    const roleSnap = await tx.get(roleRef);
+    if (!roleSnap.exists) {
+      throw new HttpsError("not-found", "El rol no existe.");
+    }
+    const roleData = (roleSnap.data() ?? {}) as Record<string, unknown>;
+    if (roleData.esSistema) {
+      throw new HttpsError("failed-precondition", "No se pueden eliminar roles de sistema.");
+    }
+    assertRoleWithinCallerGrant(caller, mapRoleDocument(roleId, roleData));
 
-  const assigned = await adminDb.collection("usuarios_sistema").where("rol", "==", roleId).limit(1).get();
-  if (!assigned.empty) {
-    throw new HttpsError(
-      "failed-precondition",
-      "El rol tiene usuarios asignados. Reasignalos antes de eliminar.",
-    );
-  }
+    const assigned = await tx.get(adminDb.collection("usuarios_sistema").where("rol", "==", roleId).limit(1));
+    if (!assigned.empty) {
+      throw new HttpsError(
+        "failed-precondition",
+        "El rol tiene usuarios asignados. Reasignalos antes de eliminar.",
+      );
+    }
+    tx.delete(roleRef);
+  });
 
-  await adminDb.collection("roles").doc(roleId).delete();
   await writeAudit({
     usuarioId: uid,
+    usuarioEmail: String(request.auth?.token.email ?? ""),
     accion: "role.delete",
     entidad: "roles",
     entidadId: roleId,
@@ -229,7 +245,9 @@ export const deleteRole = onCall(async (request) => {
 export async function seedDefaultRolesHandler(
   request: CallableRequest,
 ): Promise<{ created: number; updated: number }> {
-  const { uid } = await assertActiveUserWithPermission(request, "roles", "update");
+  const caller = await assertActiveUserWithPermission(request, "roles", "update");
+  assertCallerIsAdmin(caller);
+  const { uid } = caller;
   let created = 0;
 
   for (const role of DEFAULT_ROLE_RECORDS) {
@@ -248,6 +266,7 @@ export async function seedDefaultRolesHandler(
 
   await writeAudit({
     usuarioId: uid,
+    usuarioEmail: String(request.auth?.token.email ?? ""),
     accion: "role.seed",
     entidad: "roles",
     entidadId: "defaults",

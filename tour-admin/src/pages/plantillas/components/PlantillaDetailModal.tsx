@@ -58,12 +58,15 @@ function buildPlantillaDetailFields(plantilla: TourPlantilla): EntityDetailField
   ];
 
   if (plantilla.wikiloc) {
+    const isSafeWikiloc = plantilla.wikiloc.trim().toLowerCase().startsWith("https://");
     fields.push({
       label: "Wikiloc",
-      value: (
-        <a href={plantilla.wikiloc} target="_blank" rel="noreferrer" className="text-accent underline break-all">
+      value: isSafeWikiloc ? (
+        <a href={plantilla.wikiloc.trim()} target="_blank" rel="noopener noreferrer" className="text-accent underline break-all">
           {plantilla.wikiloc}
         </a>
+      ) : (
+        <span className="break-all">{plantilla.wikiloc}</span>
       ),
     });
   }

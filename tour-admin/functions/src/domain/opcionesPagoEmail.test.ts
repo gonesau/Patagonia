@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { construirBloquePagoHtml, escaparHtml } from "./opcionesPagoEmail";
+import { sanitizeHtmlText } from "../shared/htmlEscape";
+import { construirBloquePagoHtml } from "./opcionesPagoEmail";
 
 describe("construirBloquePagoHtml", () => {
   it("escapa el contenido configurable por administración", () => {
@@ -21,6 +22,6 @@ describe("construirBloquePagoHtml", () => {
   });
 
   it("escapa comillas y ampersands", () => {
-    expect(escaparHtml(`a&b"c`)).toBe("a&amp;b&quot;c");
+    expect(sanitizeHtmlText(`a&b"c`)).toBe("a&amp;b&quot;c");
   });
 });

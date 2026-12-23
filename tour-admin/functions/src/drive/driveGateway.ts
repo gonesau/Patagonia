@@ -37,6 +37,7 @@ async function listPublicPermissionIds(drive: drive_v3.Drive, folderId: string):
       fields: "nextPageToken, permissions(id, type)",
       pageSize: PERMISSIONS_PAGE_SIZE,
       pageToken,
+      supportsAllDrives: true,
     });
     for (const permission of response.data.permissions ?? []) {
       if (permission.type === "anyone" && permission.id) {
@@ -50,7 +51,7 @@ async function listPublicPermissionIds(drive: drive_v3.Drive, folderId: string):
 
 async function deletePermissionIfPresent(drive: drive_v3.Drive, folderId: string, permissionId: string): Promise<boolean> {
   try {
-    await drive.permissions.delete({ fileId: folderId, permissionId });
+    await drive.permissions.delete({ fileId: folderId, permissionId, supportsAllDrives: true });
     return true;
   } catch (error) {
     if (isDriveNotFoundError(error)) {
@@ -79,12 +80,22 @@ async function revokePublicPermissions(drive: drive_v3.Drive, folderId: string):
   return revokedCount;
 }
 
-export function createDriveGateway(drive: drive_v3.Drive): DriveGateway {
+export interface DriveGatewayOptions {
+  parentFolderId?: string;
+}
+
+export function createDriveGateway(drive: drive_v3.Drive, options: DriveGatewayOptions = {}): DriveGateway {
+  const parentFolderId = options.parentFolderId?.trim();
   return {
     async createFolder(name) {
       const created = await drive.files.create({
-        requestBody: { name, mimeType: FOLDER_MIME_TYPE },
+        requestBody: {
+          name,
+          mimeType: FOLDER_MIME_TYPE,
+          ...(parentFolderId ? { parents: [parentFolderId] } : {}),
+        },
         fields: "id, webViewLink",
+        supportsAllDrives: true,
       });
       const id = created.data.id;
       if (!id) {
@@ -93,10 +104,14 @@ export function createDriveGateway(drive: drive_v3.Drive): DriveGateway {
       return { id, url: created.data.webViewLink ?? `https://drive.google.com/drive/folders/${id}` };
     },
     async grantPublicReadAccess(folderId) {
-      await drive.permissions.create({ fileId: folderId, requestBody: { role: "reader", type: "anyone" } });
+      await drive.permissions.create({
+        fileId: folderId,
+        requestBody: { role: "reader", type: "anyone" },
+        supportsAllDrives: true,
+      });
     },
     async deleteFolder(folderId) {
-      await drive.files.delete({ fileId: folderId });
+      await drive.files.delete({ fileId: folderId, supportsAllDrives: true });
     },
     revokePublicAccess: (folderId) => revokePublicPermissions(drive, folderId),
   };

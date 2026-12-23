@@ -112,9 +112,13 @@ export function TourDetailPanel({
           {selectedTour.wikiloc ? (
             <p>
               <span className="text-content-secondary">Wikiloc:</span>{" "}
-              <a className="text-accent underline" href={selectedTour.wikiloc} rel="noreferrer" target="_blank">
-                Abrir ruta
-              </a>
+              {selectedTour.wikiloc.trim().toLowerCase().startsWith("https://") ? (
+                <a className="text-accent underline" href={selectedTour.wikiloc.trim()} rel="noopener noreferrer" target="_blank">
+                  Abrir ruta
+                </a>
+              ) : (
+                <span className="break-all">{selectedTour.wikiloc}</span>
+              )}
             </p>
           ) : null}
           <LinkPagoWompiRow link={selectedTour.linkPagoWompi} />

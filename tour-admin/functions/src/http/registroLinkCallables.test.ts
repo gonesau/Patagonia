@@ -222,6 +222,20 @@ describe("registroLinkCallables authorization", () => {
     expect(mocks.revocarLink).toHaveBeenCalledWith("test-token");
   });
 
+  it("revocarLinkRegistro rejects unauthenticated before reading repository", async () => {
+    await expect(revocarLinkRegistro.run(buildRequest(undefined, { token: "test-token" }))).rejects.toMatchObject({
+      code: "unauthenticated",
+    });
+    expect(mocks.obtenerLink).not.toHaveBeenCalled();
+  });
+
+  it("revocarLinkRegistro rejects tokens with slash path segments", async () => {
+    await expect(revocarLinkRegistro.run(buildRequest("admin", { token: "a/b" }))).rejects.toMatchObject({
+      code: "invalid-argument",
+    });
+    expect(mocks.obtenerLink).not.toHaveBeenCalled();
+  });
+
   it("revocarLinkRegistro rejects revoking already-used link", async () => {
     mocks.obtenerLink.mockResolvedValueOnce({ tourId: "t1", estado: "usado", token: "test-token" });
     await expect(revocarLinkRegistro.run(buildRequest("admin", { token: "test-token" }))).rejects.toMatchObject({

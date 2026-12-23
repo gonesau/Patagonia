@@ -151,5 +151,3 @@ export async function assertActiveUserWithPermission(
   }
   return caller;
 }
-
-export const assertCallablePermission = assertActiveUserWithPermission;

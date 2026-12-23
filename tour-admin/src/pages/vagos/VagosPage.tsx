@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { History } from "lucide-react";
 import type { QueryDocumentSnapshot, DocumentData } from "firebase/firestore";
 import { useForm, useWatch } from "react-hook-form";
@@ -76,6 +76,7 @@ function normalizeTerm(value: string): string {
 
 export function VagosPage() {
   const { profile } = useAuth();
+  const guiaId = profile?.guiaId ?? "";
   const { can, canViewFinancial, restrictsAssignedTours } = usePermissions();
   const [vagos, setVagos] = useState<Vago[]>([]);
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -96,6 +97,7 @@ export function VagosPage() {
   const [isHistorialLoading, setIsHistorialLoading] = useState(false);
   const [historialNotAvailable, setHistorialNotAvailable] = useState(false);
   const [filtroNivelId, setFiltroNivelId] = useState<string>("");
+  const filtroNivelIdRef = useRef<string>("");
   const debounceTimerRef = useRef<number | null>(null);
   const loadRequestIdRef = useRef(0);
 
@@ -108,62 +110,65 @@ export function VagosPage() {
   const selectedRelationId = useWatch({ control: form.control, name: "contactoEmergenciaRelacionId" }) ?? "";
   const selectedExperienceId = useWatch({ control: form.control, name: "nivelExperienciaId" }) ?? "";
 
-  const loadVagos = async (
-    term = "",
-    nextCursor?: QueryDocumentSnapshot<DocumentData>,
-    nivelFiltro?: string,
-  ) => {
-    const requestId = ++loadRequestIdRef.current;
-    const nivelActivo = nivelFiltro !== undefined ? nivelFiltro : filtroNivelId;
-    try {
-      if (nextCursor) {
-        setIsLoadingMore(true);
-      } else {
-        setIsLoading(true);
-      }
-      setErrorMessage(null);
-      const hasSearch = Boolean(normalizeTerm(term));
-      // A restricted role never falls back to the unrestricted listing (the rules would deny it);
-      // without a guiaId the service returns an empty page.
-      const result = restrictsAssignedTours
-        ? await vagosService.listPageAssignedToGuia(profile?.guiaId ?? "", {
-            searchTerm: term,
-            pageSize: VAGOS_PAGE_SIZE,
-            cursor: nextCursor,
-          })
-        : await vagosService.listPage({
-            searchTerm: term,
-            pageSize: VAGOS_PAGE_SIZE,
-            cursor: nextCursor,
-            nivelExperienciaId: !hasSearch && nivelActivo ? nivelActivo : undefined,
-          });
+  const loadVagos = useCallback(
+    async (
+      term = "",
+      nextCursor?: QueryDocumentSnapshot<DocumentData>,
+      nivelFiltro?: string,
+    ) => {
+      const requestId = ++loadRequestIdRef.current;
+      const nivelActivo = nivelFiltro !== undefined ? nivelFiltro : filtroNivelIdRef.current;
+      try {
+        if (nextCursor) {
+          setIsLoadingMore(true);
+        } else {
+          setIsLoading(true);
+        }
+        setErrorMessage(null);
+        const hasSearch = Boolean(normalizeTerm(term));
+        // A restricted role never falls back to the unrestricted listing (the rules would deny it);
+        // without a guiaId the service returns an empty page.
+        const result = restrictsAssignedTours
+          ? await vagosService.listPageAssignedToGuia(guiaId, {
+              searchTerm: term,
+              pageSize: VAGOS_PAGE_SIZE,
+              cursor: nextCursor,
+            })
+          : await vagosService.listPage({
+              searchTerm: term,
+              pageSize: VAGOS_PAGE_SIZE,
+              cursor: nextCursor,
+              nivelExperienciaId: !hasSearch && nivelActivo ? nivelActivo : undefined,
+            });
 
-      if (requestId !== loadRequestIdRef.current) {
-        return;
+        if (requestId !== loadRequestIdRef.current) {
+          return;
+        }
+        let items = result.items;
+        if (nivelActivo && hasSearch) {
+          items = items.filter((v) => v.nivelExperienciaId === nivelActivo);
+        }
+        if (nextCursor) {
+          setVagos((current) => [...current, ...items]);
+        } else {
+          setVagos(items);
+        }
+        setCursor(result.nextCursor);
+        setHasMore(Boolean(result.nextCursor));
+      } catch (error) {
+        if (requestId !== loadRequestIdRef.current) {
+          return;
+        }
+        setErrorMessage(toServiceErrorMessage(error));
+      } finally {
+        if (requestId === loadRequestIdRef.current) {
+          setIsLoading(false);
+          setIsLoadingMore(false);
+        }
       }
-      let items = result.items;
-      if (nivelActivo && hasSearch) {
-        items = items.filter((v) => v.nivelExperienciaId === nivelActivo);
-      }
-      if (nextCursor) {
-        setVagos((current) => [...current, ...items]);
-      } else {
-        setVagos(items);
-      }
-      setCursor(result.nextCursor);
-      setHasMore(Boolean(result.nextCursor));
-    } catch (error) {
-      if (requestId !== loadRequestIdRef.current) {
-        return;
-      }
-      setErrorMessage(toServiceErrorMessage(error));
-    } finally {
-      if (requestId === loadRequestIdRef.current) {
-        setIsLoading(false);
-        setIsLoadingMore(false);
-      }
-    }
-  };
+    },
+    [guiaId, restrictsAssignedTours],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -181,7 +186,7 @@ export function VagosPage() {
         window.clearTimeout(debounceTimerRef.current);
       }
     };
-  }, []);
+  }, [loadVagos]);
 
   const openHistorial = async (vago: Vago) => {
     setHistorialVago(vago);
@@ -196,21 +201,24 @@ export function VagosPage() {
     setIsHistorialLoading(true);
     try {
       const rows = await inscripcionesVagoService.listByVagoId(vago.id);
-      const table = await Promise.all(
-        rows.map(async (r) => {
-          const tour = await toursService.getById(r.tourId);
-          const ins = r.inscripcion;
-          const saldo = Math.max(ins.montoTotal - ins.montoPagado, 0);
-          return [
-            tour?.nombre ?? r.tourId,
-            tour ? new Date(tour.fechaInicio).toLocaleDateString("es-SV") : "—",
-            ins.montoTotal.toFixed(2),
-            ins.montoPagado.toFixed(2),
-            saldo.toFixed(2),
-            ins.estadoPago,
-          ] as [string, string, string, string, string, string];
-        }),
+      const uniqueTourIds = [...new Set(rows.map((r) => r.tourId))];
+      const toursEntries = await Promise.all(
+        uniqueTourIds.map(async (tourId) => [tourId, await toursService.getById(tourId)] as const),
       );
+      const toursMap = new Map(toursEntries);
+      const table = rows.map((r) => {
+        const tour = toursMap.get(r.tourId);
+        const ins = r.inscripcion;
+        const saldo = Math.max(ins.montoTotal - ins.montoPagado, 0);
+        return [
+          tour?.nombre ?? r.tourId,
+          tour ? new Date(tour.fechaInicio).toLocaleDateString("es-SV") : "—",
+          ins.montoTotal.toFixed(2),
+          ins.montoPagado.toFixed(2),
+          saldo.toFixed(2),
+          ins.estadoPago,
+        ] as [string, string, string, string, string, string];
+      });
       setHistorialRows(table);
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
@@ -262,12 +270,12 @@ export function VagosPage() {
     form.reset(defaultValues);
   };
 
-  const onSubmit = form.handleSubmit(async (values) => {
+  const submitVago = async (values: VagoFormValues) => {
     try {
       setErrorMessage(null);
-        const fechaNacimiento =
+      const fechaNacimiento =
         values.fechaNacimiento && values.fechaNacimiento.length > 0
-          ? new Date(values.fechaNacimiento)
+          ? new Date(`${values.fechaNacimiento}T12:00:00`)
           : undefined;
       const normalizedValues = {
         ...values,
@@ -301,7 +309,9 @@ export function VagosPage() {
     } catch (error) {
       setErrorMessage(toServiceErrorMessage(error));
     }
-  });
+  };
+
+  const onSubmit = (event: React.FormEvent<HTMLFormElement>) => form.handleSubmit(submitVago)(event);
 
   const handleDelete = async () => {
     if (!vagoToDelete) {
@@ -363,6 +373,7 @@ export function VagosPage() {
                 value={filtroNivelId}
                 onChange={(event) => {
                   const value = event.target.value;
+                  filtroNivelIdRef.current = value;
                   setFiltroNivelId(value);
                   setCursor(undefined);
                   void loadVagos(searchTerm, undefined, value);

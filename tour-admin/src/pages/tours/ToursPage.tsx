@@ -28,7 +28,6 @@ import {
 } from "@/utils/tourCategoria";
 import type { TourOcurrencia } from "@/types/tour.types";
 import { getEstadoTour } from "@/types/estadoTour.types";
-import type { Transporte } from "@/types/transporte.types";
 import { TourListPanel } from "./components/TourListPanel";
 import { TourOperacionesPanel } from "./components/TourOperacionesPanel";
 import { TourFormModal } from "./components/TourFormModal";
@@ -162,8 +161,7 @@ export function ToursPage() {
   const [isInscribirVagoModalOpen, setIsInscribirVagoModalOpen] = useState<boolean>(false);
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const unidadesTransporte = useTransporteUnits(isAdmin && canViewTransporte && !restrictsAssignedTours);
-  const [transporteDisponibles, setTransporteDisponibles] = useState<Transporte[]>([]);
-  const [capacidadAdvertencia, setCapacidadAdvertencia] = useState<string | null>(null);
+  const [busyTransportIds, setBusyTransportIds] = useState<Set<string>>(() => new Set());
   const [pagoInscripcionTarget, setPagoInscripcionTarget] = useState<Inscripcion | null>(null);
   const [devolucionInscripcionTarget, setDevolucionInscripcionTarget] = useState<Inscripcion | null>(null);
   const [montoInscripcionTarget, setMontoInscripcionTarget] = useState<Inscripcion | null>(null);
@@ -174,22 +172,21 @@ export function ToursPage() {
     mode: "onBlur",
     reValidateMode: "onChange",
   });
-  const selectedGuideIds = useWatch({ control: form.control, name: "guiaIds" }) ?? [];
+  const watchedGuideIds = useWatch({ control: form.control, name: "guiaIds" });
+  const selectedGuideIds = useMemo(() => watchedGuideIds ?? [], [watchedGuideIds]);
   const plantillaIdWatch = useWatch({ control: form.control, name: "plantillaId" });
   const fechaInicioWatch = useWatch({ control: form.control, name: "fechaInicio" });
   const transporteIdWatch = useWatch({ control: form.control, name: "transporteId" });
   const cupoMaxWatch = useWatch({ control: form.control, name: "cupoMaximo" }) ?? 0;
 
+  const parsedFechaInicioMs = fechaInicioWatch ? new Date(fechaInicioWatch).getTime() : Number.NaN;
+  const hasValidFechaInicio = !Number.isNaN(parsedFechaInicioMs);
+
   useEffect(() => {
-    if (!fechaInicioWatch || unidadesTransporte.length === 0) {
-      setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo));
+    if (!hasValidFechaInicio || unidadesTransporte.length === 0) {
       return;
     }
-    const inicio = new Date(fechaInicioWatch);
-    if (Number.isNaN(inicio.getTime())) {
-      setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo));
-      return;
-    }
+    const inicio = new Date(parsedFechaInicioMs);
     let cancelled = false;
     const timer = window.setTimeout(() => {
       void (async () => {
@@ -207,25 +204,29 @@ export function ToursPage() {
           }
           busy.add(t.transporteId);
         }
-        setTransporteDisponibles(unidadesTransporte.filter((u) => u.activo && !busy.has(u.id)));
+        setBusyTransportIds(busy);
       })();
     }, 250);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [fechaInicioWatch, unidadesTransporte, selectedTourToEdit]);
+  }, [hasValidFechaInicio, parsedFechaInicioMs, unidadesTransporte.length, selectedTourToEdit]);
 
+  const transporteDisponibles = useMemo(
+    () =>
+      unidadesTransporte.filter(
+        (u) => u.activo && (!hasValidFechaInicio || !busyTransportIds.has(u.id)),
+      ),
+    [unidadesTransporte, hasValidFechaInicio, busyTransportIds],
+  );
 
-  useEffect(() => {
+  const capacidadAdvertencia = useMemo(() => {
     const unidad = unidadesTransporte.find((u) => u.id === transporteIdWatch);
     if (unidad && cupoMaxWatch > unidad.capacidad) {
-      setCapacidadAdvertencia(
-        `La capacidad del vehículo (${unidad.capacidad}) es menor al cupo máximo (${cupoMaxWatch}).`,
-      );
-    } else {
-      setCapacidadAdvertencia(null);
+      return `La capacidad del vehículo (${unidad.capacidad}) es menor al cupo máximo (${cupoMaxWatch}).`;
     }
+    return null;
   }, [transporteIdWatch, unidadesTransporte, cupoMaxWatch]);
 
   useEffect(() => {

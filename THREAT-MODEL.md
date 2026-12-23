@@ -74,7 +74,7 @@ Test files (`*.test.*`), maintenance/migration scripts (`tour-admin/scripts/**`)
 - sinks: React DOM, jsPDF report generation (`tour-admin/src/utils/pdf.utils.ts`), Firestore/Storage client services.
 
 ### S5 Maintenance, Migration Scripts & CI/CD
-- paths: `tour-admin/scripts/**`, `tour-admin/apphosting.yaml`
+- paths: `tour-admin/scripts/**`
 - reached by: P4 (operators with CLI/repo access) `(assumed)`
 - input: Local environment variables, service account credentials, Firestore collections.
 - invariants:

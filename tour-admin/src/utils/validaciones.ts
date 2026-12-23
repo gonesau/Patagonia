@@ -150,7 +150,22 @@ export const plantillaFormSchema = z.object({
   elevacionM: optionalNonNegativeNumber,
   alturaMaximaMsnm: optionalNonNegativeNumber,
   terrenos: z.array(z.string().min(1)).default([]),
-  wikiloc: z.string().optional(),
+  wikiloc: z
+    .string()
+    .optional()
+    .refine(
+      (value) => {
+        if (!value || value.trim().length === 0) {
+          return true;
+        }
+        try {
+          return new URL(value.trim()).protocol === "https:";
+        } catch {
+          return false;
+        }
+      },
+      { message: "El enlace de Wikiloc debe iniciar con https://" },
+    ),
   equipoRecomendado: z.string().optional(),
   queLlevar: z.string().optional(),
   itinerarioTipo: z

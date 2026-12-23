@@ -1,5 +1,6 @@
 import { logger } from "firebase-functions";
 import { randomBytes } from "crypto";
+import ical, { ICalCalendarMethod } from "ical-generator";
 import { getGmailClient } from "./googleClients";
 
 export interface SendEmailInput {
@@ -34,7 +35,16 @@ function validateEmailAddress(email: string): void {
 }
 
 function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\r\n\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, "");
+  let clean = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      clean += value[i];
+    } else if (code === 0x09) {
+      clean += value[i];
+    }
+  }
+  return clean;
 }
 
 function encodeSubjectRfc2047(value: string): string {
@@ -46,9 +56,6 @@ function encodeSubjectRfc2047(value: string): string {
 }
 
 function buildIcsAttachment(eventData: NonNullable<SendEmailInput["calendar"]>): string {
-  const icalMod = require("ical-generator") as typeof import("ical-generator");
-  const ical = icalMod.default;
-  const ICalCalendarMethod = icalMod.ICalCalendarMethod;
   const calendar = ical({ name: "Patagonia Tours", method: ICalCalendarMethod.REQUEST });
   calendar.createEvent({
     start: eventData.start,

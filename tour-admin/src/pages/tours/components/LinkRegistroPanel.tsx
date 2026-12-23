@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { AlertMessage } from "@/components/ui/AlertMessage";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -35,7 +35,7 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
   const [tokenToRevoke, setTokenToRevoke] = useState<string | null>(null);
   const [isRevoking, setIsRevoking] = useState(false);
 
-  const cargar = async () => {
+  const cargar = useCallback(async () => {
     setIsLoading(true);
     setErrorMessage(null);
     try {
@@ -45,14 +45,23 @@ export function LinkRegistroPanel({ tourId, isAdmin }: LinkRegistroPanelProps) {
     } finally {
       setIsLoading(false);
     }
-  };
+  }, [tourId]);
 
   useEffect(() => {
     if (!isAdmin) {
       return;
     }
-    void cargar();
-  }, [tourId, isAdmin]);
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      if (!cancelled) {
+        void cargar();
+      }
+    }, 0);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [isAdmin, cargar]);
 
   if (!isAdmin) {
     return null;

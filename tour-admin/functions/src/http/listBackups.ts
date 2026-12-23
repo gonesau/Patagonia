@@ -1,6 +1,6 @@
 import { onCall } from "firebase-functions/v2/https";
 import { adminDb } from "../shared/firebaseAdmin";
-import { assertAdmin } from "../shared/backupConfig";
+import { assertBackupPermission } from "../shared/backupConfig";
 
 interface BackupListItem {
   id: string;
@@ -22,7 +22,7 @@ function timestampToIso(value: unknown): string | null {
 }
 
 export const listBackups = onCall(async (request) => {
-  await assertAdmin(request);
+  await assertBackupPermission(request, "view");
 
   const snapshot = await adminDb.collection("backups").orderBy("createdAt", "desc").limit(50).get();
   const backups: BackupListItem[] = snapshot.docs.map((doc) => {

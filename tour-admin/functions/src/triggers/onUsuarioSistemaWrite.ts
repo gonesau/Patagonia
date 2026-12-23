@@ -1,8 +1,7 @@
 import { logger } from "firebase-functions";
 import { onDocumentWritten } from "firebase-functions/v2/firestore";
-import { getAuth } from "firebase-admin/auth";
 import "../shared/firebaseAdmin";
-import { clearCustomClaims, revokeUserSessions, setAuthUserDisabled } from "../shared/userSessions";
+import { clearCustomClaims, revokeUserSessions, setAuthUserDisabled, setUserCustomClaims } from "../shared/userSessions";
 
 export type UsuarioSistemaData = Record<string, unknown> | undefined;
 
@@ -33,7 +32,7 @@ async function grantAccess(userId: string, profile: AccessProfile, wasActive: bo
   if (!wasActive) {
     await setAuthUserDisabled(userId, false);
   }
-  await getAuth().setCustomUserClaims(userId, { rol: profile.rol, guiaId: profile.guiaId });
+  await setUserCustomClaims(userId, { rol: profile.rol, guiaId: profile.guiaId });
   logger.info("Custom claims sincronizados", { userId, rol: profile.rol, guiaId: profile.guiaId });
 }
 

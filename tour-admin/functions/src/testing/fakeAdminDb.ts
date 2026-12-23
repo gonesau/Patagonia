@@ -209,6 +209,11 @@ export class FakeTransaction {
     return this;
   }
 
+  delete(ref: FakeDocRef): this {
+    this.pendingWrites.push(() => ref.delete());
+    return this;
+  }
+
   async commit(): Promise<void> {
     for (const write of this.pendingWrites) {
       await write();

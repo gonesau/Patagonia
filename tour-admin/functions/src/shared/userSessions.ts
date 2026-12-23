@@ -32,3 +32,7 @@ export async function setAuthUserDisabled(uid: string, disabled: boolean): Promi
 export async function clearCustomClaims(uid: string): Promise<void> {
   await runIgnoringMissingUser(uid, "clearCustomClaims", () => getAuth().setCustomUserClaims(uid, null));
 }
+
+export async function setUserCustomClaims(uid: string, claims: Record<string, unknown>): Promise<void> {
+  await runIgnoringMissingUser(uid, "setCustomUserClaims", () => getAuth().setCustomUserClaims(uid, claims));
+}

@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useId, useRef, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalLayoutModalPortal } from "@/components/layout/LayoutContext";
 import { useIsLgDown } from "@/hooks/useBreakpoint";
@@ -40,6 +40,14 @@ function getArticleClasses(size: ModalSize, fullScreenOnMobile: boolean): string
   return [baseClasses, "max-h-[90vh] rounded-lg", sizeClasses[size]].join(" ");
 }
 
+function lockElementScroll(element: HTMLElement): () => void {
+  const previousOverflow = element.style.overflow;
+  element.style.overflow = "hidden";
+  return () => {
+    element.style.overflow = previousOverflow;
+  };
+}
+
 export function Modal({
   isOpen,
   title,
@@ -53,9 +61,13 @@ export function Modal({
   const isLgDown = useIsLgDown();
   const titleId = useId();
   const dialogRef = useRef<HTMLElement>(null);
+  const [portalTarget, setPortalTarget] = useState<HTMLDivElement | null>(null);
   useDialogFocus(isOpen, dialogRef, onClose);
 
-  const portalTarget = modalPortalRef?.current ?? null;
+  useLayoutEffect(() => {
+    setPortalTarget(modalPortalRef?.current ?? null);
+  }, [modalPortalRef, isOpen]);
+
   const isScopedToContent = !isLgDown && portalTarget !== null;
 
   useEffect(() => {
@@ -64,12 +76,7 @@ export function Modal({
     }
 
     const scrollTarget = isScopedToContent && portalTarget ? portalTarget : document.body;
-    const previousOverflow = scrollTarget.style.overflow;
-    scrollTarget.style.overflow = "hidden";
-
-    return () => {
-      scrollTarget.style.overflow = previousOverflow;
-    };
+    return lockElementScroll(scrollTarget);
   }, [isOpen, isScopedToContent, portalTarget]);
 
   if (!isOpen) {

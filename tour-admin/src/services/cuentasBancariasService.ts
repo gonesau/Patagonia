@@ -1,4 +1,4 @@
-import { addDoc, collection, doc, getDocs, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
+import { addDoc, collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc } from "firebase/firestore";
 import type { CuentaBancaria, CuentaBancariaInput } from "@/types/cuentaBancaria.types";
 import { sanitizarCuentaBancaria } from "@/utils/cuentaBancaria.utils";
 import { db } from "./firebase";
@@ -34,8 +34,8 @@ async function runOrThrow<T>(accion: string, operation: () => Promise<T>): Promi
 export const cuentasBancariasService = {
   list(): Promise<CuentaBancaria[]> {
     return runOrThrow("cargar las cuentas bancarias", async () => {
-      const snapshot = await getDocs(query(collection(db, COLLECTION_NAME), orderBy("banco", "asc")));
-      return snapshot.docs.slice(0, MAX_CUENTAS_ADMIN).map((item) => mapCuenta(item.id, item.data()));
+      const snapshot = await getDocs(query(collection(db, COLLECTION_NAME), orderBy("banco", "asc"), limit(MAX_CUENTAS_ADMIN)));
+      return snapshot.docs.map((item) => mapCuenta(item.id, item.data()));
     });
   },
 

@@ -1,4 +1,5 @@
 import {
+  Timestamp,
   addDoc,
   collection,
   deleteDoc,
@@ -63,6 +64,17 @@ export const comprasService = {
     const snapshot = await getDocs(query(comprasCollection, where("tourId", "==", null), orderBy("fecha", "desc")));
     return snapshot.docs.map((item) => mapCompra(item.data(), item.id));
   },
+  async listBetweenFechas(inicio: Date, fin: Date): Promise<Compra[]> {
+    const snapshot = await getDocs(
+      query(
+        comprasCollection,
+        where("fecha", ">=", Timestamp.fromDate(inicio)),
+        where("fecha", "<=", Timestamp.fromDate(fin)),
+        orderBy("fecha", "desc"),
+      ),
+    );
+    return snapshot.docs.map((item) => mapCompra(item.data(), item.id));
+  },
   async listAll(): Promise<Compra[]> {
     const snapshot = await getDocs(query(comprasCollection, orderBy("fecha", "desc")));
     return snapshot.docs.map((item) => mapCompra(item.data(), item.id));
@@ -87,8 +99,12 @@ export const comprasService = {
       actualizadoEn: serverTimestamp(),
     });
   },
-  async update(compraId: string, data: Partial<Omit<Compra, "id" | "creadoEn" | "actualizadoEn">>): Promise<void> {
-    await updateDoc(doc(db, "compras", compraId), { ...data, actualizadoEn: serverTimestamp() });
+  async update(
+    compraId: string,
+    data: Partial<Omit<Compra, "id" | "creadoEn" | "actualizadoEn">>,
+    legacyTourId?: string,
+  ): Promise<void> {
+    await updateDoc(compraDocRef({ id: compraId, legacyTourId }), { ...data, actualizadoEn: serverTimestamp() });
   },
   async remove(compra: Pick<Compra, "id" | "nombre" | "legacyTourId">, context: AuditContext): Promise<void> {
     await deleteDoc(compraDocRef(compra));

@@ -30,7 +30,14 @@ export async function getFirestoreAdmin(): Promise<FirestoreAdmin> {
   return firestoreAdminPromise;
 }
 
-export const RESTORE_EXCLUDED_COLLECTION_IDS: readonly string[] = ["usuarios_sistema", "roles", "registro_links"];
+export const RESTORE_EXCLUDED_COLLECTION_IDS: readonly string[] = [
+  "usuarios_sistema",
+  "roles",
+  "registro_links",
+  "auditoria",
+  "backups",
+  "registro_rate_limits",
+];
 
 const KNOWN_COLLECTION_IDS: readonly string[] = [
   "vagos",
@@ -114,10 +121,11 @@ export async function copyStorageObjects(
   const sourceBucket = storage.bucket(sourceBucketName);
   const destinationBucket = storage.bucket(destinationBucketName);
   const [files] = await sourceBucket.getFiles();
-  await runInBatches(files, async (file) => {
+  const eligibleFiles = files.filter((file) => !file.name.startsWith("backups/"));
+  await runInBatches(eligibleFiles, async (file) => {
     await file.copy(destinationBucket.file(`${destinationPrefix}/${file.name}`));
   });
-  return files.length;
+  return eligibleFiles.length;
 }
 
 export async function restoreStorageObjects(

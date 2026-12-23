@@ -52,24 +52,44 @@ service firebase.storage {
         );
     }
 
+    function isSafeUpload(maxBytes) {
+      return request.resource != null
+        && request.resource.size <= maxBytes
+        && (
+          !('contentType' in request.resource)
+          || request.resource.contentType == null
+          || !request.resource.contentType.matches('text/html.*|image/svg\\+xml.*|application/javascript.*|text/javascript.*')
+        );
+    }
+
+    function isOwnGuiaDoc(guiaId) {
+      let user = userData();
+      let role = roleData(user);
+      return isAuth()
+        && user.activo == true
+        && role.activo != false
+        && role.restringeToursAsignados == true
+        && user.get('guiaId', null) == guiaId;
+    }
+
     match /comprobantes/{tourId}/{fileName} {
       allow read: if canUseReceipts(tourId, 'view');
-      allow create: if canUseReceipts(tourId, 'update');
-      allow update: if canUseReceipts(tourId, 'update');
+      allow create: if canUseReceipts(tourId, 'update') && isSafeUpload(10 * 1024 * 1024);
+      allow update: if canUseReceipts(tourId, 'update') && isSafeUpload(10 * 1024 * 1024);
       allow delete: if canUseReceipts(tourId, 'delete');
     }
 
     match /guias/{guiaId}/documentos/{fileName} {
-      allow read: if hasPerm('guias', 'view');
-      allow create: if hasPerm('guias', 'create');
-      allow update: if hasPerm('guias', 'update');
+      allow read: if hasPerm('guias', 'view') || isOwnGuiaDoc(guiaId);
+      allow create: if hasPerm('guias', 'create') && isSafeUpload(10 * 1024 * 1024);
+      allow update: if hasPerm('guias', 'update') && isSafeUpload(10 * 1024 * 1024);
       allow delete: if hasPerm('guias', 'delete');
     }
 
     match /configuracion/{fileName} {
       allow read: if hasPerm('configuracion', 'view');
-      allow create: if hasPerm('configuracion', 'create');
-      allow update: if hasPerm('configuracion', 'update');
+      allow create: if hasPerm('configuracion', 'create') && isSafeUpload(2 * 1024 * 1024);
+      allow update: if hasPerm('configuracion', 'update') && isSafeUpload(2 * 1024 * 1024);
       allow delete: if hasPerm('configuracion', 'delete');
     }
 
